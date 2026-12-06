@@ -1,0 +1,151 @@
+@page "/"
+@page "/dashboard"
+@implements IDisposable
+@inject AppState State
+@inject CalculationService Calc
+<PageTitle>Dashboard · FuelLens</PageTitle>
+
+<div class="page-head dashboard-head">
+    <div><p class="eyebrow"><Icon Name="calendar" Size="15" /> @CalculationService.Today(State.Data.Settings.Timezone).ToString("dddd, d MMMM", CultureInfo.GetCultureInfo("en-IN"))</p>
+        <h1>Hello, @FirstName</h1><p>Here’s what’s happening with your vehicle.</p></div>
+    <div class="range-group"><PeriodPicker Timezone="@State.Data.Settings.Timezone" Changed="RangeChanged" /></div>
+</div>
+
+@if (vehicle is null)
+{
+    <section class="panel empty"><span class="tile-icon"><Icon Name="car" Size="26" /></span><h2>Add your first vehicle</h2>
+        <p>Track fuel purchases and odometer readings for each vehicle you drive.</p>
+        <a class="button primary" href="vehicles?new=true"><Icon Name="plus" Size="19" /> Add Vehicle</a>
+    </section>
+}
+else
+{
+    <section class="overview" aria-label="Selected vehicle and quick actions">
+        <div class="vehicle-hero">
+            <div class="hero-grid" aria-hidden="true"></div>
+            <div class="hero-gauge" aria-hidden="true"><Icon Name="gauge" Size="205" /></div>
+            <div class="hero-top"><span class="hero-label"><Icon Name="car" Size="17" /> Selected vehicle</span>
+                <label class="vehicle-select"><span class="visually-hidden">Choose a vehicle</span>
+                    <select value="@vehicle.Id" @onchange="SelectVehicle">
+                        @foreach (var item in State.Data.Vehicles.Where(v => v.IsActive))
+                        {
+                            <option value="@item.Id">@item.VehicleName</option>
+                        }
+                    </select>
+                </label>
+            </div>
+            <h2>@vehicle.VehicleName</h2>
+            <p>@vehicle.Manufacturer @vehicle.Model <span>·</span> @vehicle.FuelType</p>
+            <div class="hero-bottom">
+                <div><span>Latest odometer</span><strong>@Number(summary.Latest, "N0") <small>km</small></strong></div>
+                <div class="hero-divider"></div>
+                <div><span>@(summary.ActualMileage is null ? "Expected mileage" : "Measured mileage")</span><strong>@Number(summary.ActualMileage ?? vehicle.ExpectedMileage) <small>km/L</small></strong></div>
+            </div>
+        </div>
+        <div class="panel quick">
+            <div class="section-head"><div><h2>Quick actions</h2><p>Make a new log or review your records.</p></div><span class="tile-icon"><Icon Name="bolt" Size="19" /></span></div>
+            <div class="quick-grid">
+                <a href="add-fuel"><span class="tile-icon"><Icon Name="fuel" /></span><span>Add Fuel</span></a>
+                <a href="odometer"><span class="tile-icon"><Icon Name="gauge" /></span><span>Log Odometer</span></a>
+                <a href="vehicles?new=true"><span class="tile-icon"><Icon Name="car" /></span><span>Add Vehicle</span></a>
+                <a href="history"><span class="tile-icon"><Icon Name="chart" /></span><span>View Reports</span></a>
+            </div>
+        </div>
+    </section>
+
+    <section class="summary-block" aria-label="Period summary">
+        <div class="section-head summary-heading"><div><h2>At a glance</h2><p>@range.Start.ToString("d MMM") – @range.End.ToString("d MMM yyyy")</p></div></div>
+        <div class="metric-grid">
+            <Metric Name="Fuel spent" Value="@CalculationService.Money(summary.Expense)" Detail="Actual purchases" IconName="wallet" Tone="leaf" />
+            <Metric Name="Distance travelled" Value="@Number(summary.Distance)" Unit="km" Detail="Between recorded readings" IconName="road" Tone="blue" />
+            <Metric Name="Fuel purchased" Value="@Number(summary.Litres)" Unit="L" Detail="Total litres refilled" IconName="drop" Tone="amber" />
+            <Metric Name="Average mileage" Value="@Number(summary.ActualMileage ?? summary.EstimatedMileage)" Unit="km/L" Detail="@(summary.ActualMileage is null ? "Vehicle estimate" : "Full-tank measurement")" IconName="gauge" Tone="lilac" />
+            <Metric Name="Purchase cost per km" Value="@Money(summary.ExpensePerKm)" Detail="Fuel purchases ÷ recorded distance" IconName="wallet" Tone="amber" />
+            <Metric Name="Est. consumption cost" Value="@Money(summary.EstimatedCost)" Detail="Based on mileage and fuel price" IconName="drop" Tone="leaf" />
+            <Metric Name="Refills" Value="@summary.Refills.ToString(CultureInfo.InvariantCulture)" Detail="Fuel transactions" IconName="fuel" Tone="lilac" />
+            <Metric Name="Latest odometer" Value="@Number(summary.Latest, "N0")" Unit="km" Detail="As of the period end" IconName="gauge" Tone="blue" />
+        </div>
+        @if (summary.UnallocatedDistance > 0)
+        {
+            <p class="small muted distance-note"><Icon Name="info" Size="16" /> @Number(summary.UnallocatedDistance) km span gaps between days and cannot be assigned to individual days.</p>
+        }
+    </section>
+
+    <div class="dashboard-lower">
+        <section class="panel trend-panel">
+            <div class="section-head">
+                <div><h2>Vehicle trends</h2><p>Fuel, distance and mileage over time</p></div>
+                <label><span class="visually-hidden">Chart measurement</span><select @bind="chart" @bind:after="BuildTrend">
+                    <option value="expense">Fuel expenses</option><option value="distance">Distance travelled</option>
+                    <option value="monthly">Monthly comparison</option><option value="consumption">Est. consumption</option><option value="mileage">Measured mileage</option>
+                </select></label>
+            </div>
+            <TrendChart Metric="@chart" Label="@ChartLabel" Points="points" />
+        </section>
+        <section class="panel recent">
+            <div class="section-head"><div><h2>Recent refills</h2><p>Latest purchases in this period</p></div><a class="text-link history-link" href="history" aria-label="View fuel history"><Icon Name="arrow" Size="18" /></a></div>
+            @if (recent.Length == 0)
+            {
+                <div class="mini-empty"><Icon Name="fuel" Size="27" /><p>No refills in this period.</p><a class="text-link" href="add-fuel">Add a fuel entry</a></div>
+            }
+            @foreach (var entry in recent)
+            {
+                <a class="recent-row" href="@($"add-fuel/{entry.OdometerLogId}")">
+                    <span class="tile-icon"><Icon Name="fuel" Size="18" /></span>
+                    <span class="recent-main"><strong>@(entry.FuelStation ?? "Fuel refill")</strong><small>@CalculationService.Day(entry.TransactionDate, zone).ToString("d MMM") · @Number(entry.FuelQuantity) L</small></span>
+                    <strong>@CalculationService.Money(entry.Amount)</strong>
+                </a>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    private Vehicle? vehicle;
+    private Summary summary = new(0, null, 0, null, null, null, null, 0, null, 0, null);
+    private TimeZoneInfo zone = CalculationService.Zone("Asia/Kolkata");
+    private DateRange range;
+    private FuelEntry[] recent = [];
+    private TrendPoint[] points = [];
+    private string chart = "expense";
+    private string FirstName => State.Profile?.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "there";
+    private string ChartLabel => chart switch { "distance" => "Recorded distance", "monthly" => "Monthly fuel purchases", "consumption" => "Estimated litres consumed", "mileage" => "Measured mileage", _ => "Fuel expenses" };
+
+    protected override void OnInitialized()
+    {
+        range = DateRange.For("Monthly", CalculationService.Today(State.Data.Settings.Timezone));
+        State.Changed += StateChanged;
+        Recalculate();
+    }
+    private void StateChanged() => _ = InvokeAsync(() => { Recalculate(); StateHasChanged(); });
+    private void RangeChanged(DateRange? selected)
+    {
+        if (selected is { } dates)
+            range = dates;
+        Recalculate();
+    }
+    private void SelectVehicle(ChangeEventArgs change)
+    {
+        if (Guid.TryParse(change.Value?.ToString(), out var id))
+            State.Select(id);
+    }
+    private void Recalculate()
+    {
+        vehicle = State.SelectedVehicle;
+        zone = CalculationService.Zone(State.Data.Settings.Timezone);
+        summary = Calc.Summarize(vehicle, State.Data, range);
+        recent = State.Data.FuelEntries.Where(entry => entry.VehicleId == vehicle?.Id && range.Contains(CalculationService.Day(entry.TransactionDate, zone)))
+            .OrderByDescending(entry => entry.TransactionDate).Take(4).ToArray();
+        BuildTrend();
+    }
+    private void BuildTrend()
+    {
+        var end = new DateOnly(range.End.Year, range.End.Month, 1);
+        var monthlyRange = new DateRange(end.AddMonths(-5), range.End);
+        points = Calc.Trend(vehicle, State.Data, chart == "monthly" && range.End.DayNumber - range.Start.DayNumber < 90 ? monthlyRange : range,
+            chart == "monthly" || range.End.DayNumber - range.Start.DayNumber > 95);
+    }
+    private static string Number(decimal? value, string format = "N1") => value is { } number ? CalculationService.Number(number, format) : "—";
+    private static string Money(decimal? value) => value is { } amount ? CalculationService.Money(amount) : "—";
+    public void Dispose() => State.Changed -= StateChanged;
+}

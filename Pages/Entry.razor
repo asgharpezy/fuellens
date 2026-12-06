@@ -1,0 +1,211 @@
+@page "/add-fuel"
+@page "/add-fuel/{Id:guid}"
+@page "/odometer"
+@page "/odometer/{Id:guid}"
+@inject AppState State
+@inject NavigationManager Nav
+<PageTitle>@Title · FuelLens</PageTitle>
+
+<div class="page-head form-heading"><div><a class="text-link back-link" href="@(Id is null ? "./" : "history")">← @(Id is null ? "Dashboard" : "History")</a>
+    <h1>@Title</h1><p>@(IsFuel ? "Record a fuel purchase and its odometer reading." : "Track distance between fill-ups with a separate reading.")</p></div></div>
+
+@if (missing)
+{
+    <section class="panel empty"><h2>Entry unavailable</h2><p>This entry doesn’t exist in your records.</p><a class="button primary" href="history">Back to History</a></section>
+}
+else if (vehicles.Length == 0)
+{
+    <section class="panel empty"><span class="tile-icon"><Icon Name="car" Size="25" /></span><h2>Add a vehicle first</h2>
+        <p>Every entry belongs to a vehicle.</p><a class="button primary" href="vehicles?new=true">Add Vehicle</a></section>
+}
+else
+{
+    <div class="entry-switch segmented" role="group" aria-label="Entry type">
+        <NavLink href="add-fuel" Match="NavLinkMatch.All"><Icon Name="fuel" Size="18" /> Fuel purchase</NavLink>
+        <NavLink href="odometer" Match="NavLinkMatch.All"><Icon Name="gauge" Size="18" /> Odometer only</NavLink>
+    </div>
+    <form class="entry-layout" @onsubmit="Save" @onsubmit:preventDefault>
+        <div class="panel form-panel">
+            <div class="section-head"><div><h2>Entry details</h2><p>Fields marked optional can be left blank.</p></div><span class="tile-icon"><Icon Name="@(IsFuel ? "fuel" : "gauge")" /></span></div>
+            <div class="form-grid">
+                <label>Vehicle
+                    <select @bind="vehicleId" @bind:after="VehicleChanged" disabled="@(Id is not null)" required>
+                        @foreach (var item in vehicles) { <option value="@item.Id">@item.VehicleName</option> }
+                    </select>
+                </label>
+                <label>Date and time <input type="datetime-local" @bind="localDate" @bind:format="yyyy-MM-ddTHH:mm:ss" step="1" required /><small>@State.Data.Settings.Timezone</small></label>
+                @if (IsFuel)
+                {
+                    <label>Fuel price (₹/L) <input type="number" min="0.001" max="9999999.999" step="0.001" @bind="price" @bind:after="Recalculate" inputmode="decimal" required /></label>
+                    <label>Amount paid (₹) <input type="number" min="0.01" max="9999999999.99" step="0.01" @bind="amount" @bind:after="SetAmount" inputmode="decimal" required /></label>
+                    <label>Fuel quantity (L) <input type="number" min="0.001" max="999999999.999" step="0.001" @bind="litres" @bind:after="SetLitres" inputmode="decimal" required /></label>
+                    <label class="check-label"><input type="checkbox" @bind="full" /> Filled to a full tank</label>
+                }
+                <label>Odometer reading (km) <input type="number" min="0" max="9999999999.99" step="0.01" inputmode="decimal" @bind="reading" @bind:after="Corrected" required />
+                    @if (Previous is { } prev)
+                    {
+                        <small>Previous reading @CalculationService.Number(prev, "N2") km</small>
+                    }
+                </label>
+                @if (!IsFuel)
+                {
+                    <label>Reading type
+                        <select @bind="readingType" @bind:after="ResetOcr">
+                            <option value="Reading">Regular reading</option><option value="Start of day">Start of day</option>
+                            <option value="End of day">End of day</option><option value="Replacement">Odometer replacement</option>
+                        </select>
+                    </label>
+                }
+                @if (IsFuel)
+                {
+                    <label>Fuel station <small>Optional</small><input maxlength="120" @bind="station" placeholder="e.g. IndianOil" /></label>
+                    <label>Location <small>Optional</small><input maxlength="160" @bind="location" placeholder="e.g. Pune" /></label>
+                }
+                <label class="form-wide">Notes <small>@(readingType == "Replacement" ? "Required for replacement" : "Optional")</small>
+                    <textarea maxlength="1000" rows="3" @bind="notes" placeholder="Add a note about this entry"></textarea>
+                </label>
+                @if (ocr is not null)
+                {
+                    <label class="check-label form-wide"><input type="checkbox" @bind="confirmed" required /> I’ve checked the odometer reading against the photo.</label>
+                }
+            </div>
+            @if (error is not null) { <p class="inline-error" role="alert">@error</p> }
+            <div class="form-actions">
+                <a href="history" class="button secondary">Cancel</a>
+                <button class="button primary" type="submit" disabled="@(busy || photo?.IsBusy == true || (existing?.UpdatedAt is not null && !State.Online))">
+                    <Icon Name="check" Size="18" /> @(busy ? "Saving…" : Id is null ? "Save entry" : "Save changes")
+                </button>
+            </div>
+        </div>
+        <aside class="panel form-panel photos">
+            <div class="section-head"><div><h2>Photos</h2><p>Optional</p></div><span class="tile-icon"><Icon Name="camera" /></span></div>
+            <PhotoInput @key="entryId" @ref="photo" Label="Odometer photo" Recognize="true" ExistingPath="@existing?.ImagePath"
+                        Previous="@(readingType == "Replacement" ? null : Previous)" Next="Next" Detected="Detected" Changed="ResetOcr" />
+            @if (IsFuel)
+            {
+                <PhotoInput @key="fuelId" @ref="receipt" Label="Receipt photo" ExistingPath="@existingFuel?.ReceiptImagePath" />
+            }
+            <p class="small muted">Photos are processed on this device. @(State.Data.Settings.RetainImages ? "A compressed photo is saved with your entry." : "Enable photo storage in Settings to retain copies.")</p>
+        </aside>
+    </form>
+}
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    private Guid? loaded;
+    private bool? loadedFuel;
+    private bool IsFuel => Nav.ToBaseRelativePath(Nav.Uri).StartsWith("add-fuel", StringComparison.Ordinal);
+    private string Title => (Id, IsFuel) switch { (null, true) => "Add fuel", (null, false) => "Log odometer", (_, true) => "Edit fuel entry", _ => "Edit odometer log" };
+    private Guid entryId;
+    private Guid fuelId;
+    private Guid vehicleId;
+    private DateTime localDate;
+    private bool busy, full, confirmed, missing, byLitres;
+    private decimal? reading, amount, price, litres;
+    private string readingType = "Reading";
+    private string? notes, station, location, error;
+    private OcrResult? ocr;
+    private OdometerLog? existing;
+    private FuelEntry? existingFuel;
+    private PhotoInput? photo, receipt;
+    private Vehicle[] vehicles = [];
+    private TimeZoneInfo Zone => CalculationService.Zone(State.Data.Settings.Timezone);
+    private Vehicle? Vehicle => vehicles.FirstOrDefault(v => v.Id == vehicleId);
+    private DateTimeOffset Instant => CalculationService.ToInstant(localDate, Zone);
+    private IEnumerable<OdometerLog> OtherLogs => State.Data.OdometerLogs.Where(log => log.VehicleId == vehicleId && log.Id != entryId);
+    private decimal? Previous => Zone.IsInvalidTime(localDate) || Zone.IsAmbiguousTime(localDate) ? null :
+        OtherLogs.Where(log => log.ReadingDate < Instant).MaxBy(log => log.ReadingDate)?.OdometerReading ?? Vehicle?.InitialOdometer;
+    private decimal? Next => Zone.IsInvalidTime(localDate) || Zone.IsAmbiguousTime(localDate) ? null :
+        OtherLogs.Where(log => log.ReadingDate > Instant).MinBy(log => log.ReadingDate) is { ReadingType: not "Replacement" } next ? next.OdometerReading : null;
+
+    protected override void OnParametersSet()
+    {
+        if (loaded == Id && loadedFuel == IsFuel)
+            return;
+        loaded = Id;
+        loadedFuel = IsFuel;
+        existing = Id is null ? null : State.Data.OdometerLogs.FirstOrDefault(log => log.Id == Id);
+        existingFuel = Id is null ? null : State.Data.FuelEntries.FirstOrDefault(fuel => fuel.OdometerLogId == Id);
+        missing = Id is not null && (existing is null || IsFuel != (existingFuel is not null));
+        vehicles = State.Data.Vehicles.Where(v => (v.IsActive || v.Id == existing?.VehicleId) && (!IsFuel || v.FuelType is "Petrol" or "Diesel")).ToArray();
+        entryId = existing?.Id ?? Guid.NewGuid();
+        fuelId = existingFuel?.Id ?? Guid.NewGuid();
+        vehicleId = existing?.VehicleId ?? vehicles.FirstOrDefault(v => v.Id == State.SelectedVehicle?.Id)?.Id ?? vehicles.FirstOrDefault()?.Id ?? Guid.Empty;
+        localDate = TimeZoneInfo.ConvertTime(existing?.ReadingDate ?? DateTimeOffset.UtcNow, Zone).DateTime;
+        // Preserve the original precision for edits when the browser input has not changed.
+        full = existingFuel?.IsFullTank ?? false;
+        reading = existing?.OdometerReading;
+        readingType = existing?.ReadingType ?? "Reading";
+        notes = existingFuel?.Notes ?? existing?.Notes;
+        station = existingFuel?.FuelStation;
+        location = existingFuel?.Location;
+        amount = existingFuel?.Amount;
+        litres = existingFuel?.FuelQuantity;
+        price = existingFuel?.PricePerLitre ?? LastPrice();
+        byLitres = false;
+        error = null;
+        ResetOcr();
+    }
+
+    private decimal? LastPrice() => State.Data.FuelEntries.Where(item => item.VehicleId == vehicleId).MaxBy(item => item.TransactionDate)?.PricePerLitre;
+    private void VehicleChanged() { price = LastPrice(); Recalculate(); ResetOcr(); }
+    private void SetAmount() { byLitres = false; Recalculate(); }
+    private void SetLitres() { byLitres = true; Recalculate(); }
+    private void Recalculate()
+    {
+        if (price is null or <= 0)
+            return;
+        if (byLitres)
+            amount = litres is not null ? CalculationService.Amount(litres.Value, price.Value) : null;
+        else
+            litres = amount is not null ? CalculationService.Quantity(amount.Value, price.Value) : null;
+    }
+    private void ResetOcr() { ocr = null; confirmed = false; }
+    private void Corrected() => confirmed = false;
+    private void Detected(OcrResult result) { ocr = result; confirmed = false; reading = result.Value; }
+
+    private async Task Save()
+    {
+        if (busy || photo?.IsBusy == true || Vehicle is null)
+            return;
+        error = null;
+        busy = true;
+        try
+        {
+            if (reading is null || (ocr is not null && !confirmed))
+                throw new InvalidOperationException("Enter and confirm the odometer reading.");
+            if (decimal.Round(reading.Value, 2) != reading.Value)
+                throw new InvalidOperationException("Use at most two decimal places for the odometer.");
+            var date = Instant;
+            var log = new OdometerLog
+            {
+                Id = entryId, VehicleId = vehicleId, ReadingDate = date, OdometerReading = reading.Value, ReadingType = readingType,
+                Notes = IsFuel ? existing?.Notes : Clean(notes), ImagePath = photo?.SavedPath,
+                OcrDetectedValue = ocr?.Value ?? existing?.OcrDetectedValue, OcrConfidence = ocr?.Confidence ?? existing?.OcrConfidence,
+                IsManuallyCorrected = (ocr?.Value ?? existing?.OcrDetectedValue) is { } detected && detected != reading,
+                UpdatedAt = existing?.UpdatedAt
+            };
+            if (CalculationService.ValidateReading(Vehicle, State.Data.OdometerLogs, log) is { } validation)
+                throw new InvalidOperationException(validation);
+
+            FuelEntry? fuel = null;
+            if (IsFuel)
+            {
+                if (amount is null or <= 0 || price is null or <= 0 || litres is null or <= 0)
+                    throw new InvalidOperationException("Enter a positive fuel price, amount and quantity.");
+                fuel = new() { Id = fuelId, VehicleId = vehicleId, OdometerLogId = entryId, TransactionDate = date, Amount = amount.Value,
+                    PricePerLitre = price.Value, FuelQuantity = litres.Value, IsFullTank = full, Notes = Clean(notes),
+                    FuelStation = Clean(station), Location = Clean(location), ReceiptImagePath = receipt?.SavedPath, UpdatedAt = existingFuel?.UpdatedAt };
+            }
+            var pending = State.Pending.FirstOrDefault(item => item.Log.Id == entryId);
+            var retain = State.Data.Settings.RetainImages;
+            await State.SaveEntryAsync(new(pending?.OperationId ?? Guid.NewGuid(), log, fuel,
+                photo is null ? null : await photo.ImageAsync(retain) ?? (photo.PreserveQueuedPhoto ? pending?.OdometerPhoto : null),
+                receipt is null ? null : await receipt.ImageAsync(retain) ?? (receipt.PreserveQueuedPhoto ? pending?.ReceiptPhoto : null)));
+            Nav.NavigateTo("history");
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}

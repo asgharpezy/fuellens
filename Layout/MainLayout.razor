@@ -1,0 +1,98 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject AppState State
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@if (!State.Ready)
+{
+    <main class="loading-shell" aria-label="Loading FuelLens" aria-busy="true">
+        <div class="skeleton title"></div><div class="skeleton hero"></div>
+        <div class="metric-grid">@for (var j = 0; j < 4; j++) { <div class="skeleton tile"></div> }</div>
+    </main>
+}
+else if (PublicRoute)
+{
+    <main id="main-content" class="public-main">@Body</main>
+}
+else if (State.Profile is not null)
+{
+    <a class="skip" href="#main-content">Skip to content</a>
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="./" aria-label="FuelLens dashboard">
+                <img src="icons/favicon.svg" alt="" width="39" height="39" />
+                <span>Fuel<span class="brand-accent">Lens</span></span>
+            </a>
+            <div class="header-end">
+                <a class="status-pill @(!State.Online ? "offline" : "")" href="history" title="View sync status">
+                    <span class="status-dot"></span>@(State.Syncing ? "Syncing" : !State.Online ? "Offline" : State.Pending.Count > 0 ? $"{State.Pending.Count} pending" : "Online")
+                </a>
+                <a class="account-link" href="settings" aria-label="Account settings"><Avatar Person="State.Profile" /><span>@State.Profile.FullName</span></a>
+            </div>
+        </div>
+    </header>
+    @if (State.IsDemo)
+    {
+        <div class="demo-banner"><span>Demo workspace</span> · Changes use sample data and reset on reload.</div>
+    }
+    <main id="main-content" class="workspace">@Body</main>
+    <nav class="bottom-nav" aria-label="Primary navigation">
+        <NavLink href="./" Match="NavLinkMatch.All"><Icon Name="grid" /><span>Dashboard</span></NavLink>
+        <NavLink href="history"><Icon Name="history" /><span>History</span></NavLink>
+        <NavLink href="add-fuel" class="nav-add"><span class="add-disc"><Icon Name="plus" Size="24" /></span><span>Add Entry</span></NavLink>
+        <NavLink href="vehicles"><Icon Name="car" /><span>Vehicles</span></NavLink>
+        <NavLink href="settings"><Icon Name="settings" /><span>Settings</span></NavLink>
+    </nav>
+}
+
+@if (State.Message is { } message)
+{
+    <aside class="toast @(State.MessageIsError ? "toast-error" : "")" role="@(State.MessageIsError ? "alert" : "status")">
+        <Icon Name="@(State.MessageIsError ? "info" : "check")" /><span>@message</span>
+        <button class="icon-button" aria-label="Dismiss notification" @onclick="State.Dismiss"><Icon Name="close" Size="17" /></button>
+    </aside>
+}
+@if (State.UpdateAvailable)
+{
+    <aside class="update-notice" role="status"><span>A FuelLens update is ready.</span><button class="button primary" @onclick="Update">Reload to update</button></aside>
+}
+
+@code {
+    private string Route => Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].TrimEnd('/');
+    private bool PublicRoute => Route is "login" or "access-denied" or "privacy" or "terms" or "install";
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnChanged;
+        Nav.LocationChanged += LocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (first)
+            await State.InitializeAsync();
+        Redirect();
+    }
+
+    private void Redirect()
+    {
+        if (!State.Ready)
+            return;
+        if (!PublicRoute && State.Profile is null)
+            Nav.NavigateTo(State.Denied ? "access-denied" : "login", replace: true);
+        else if (Route == "login" && State.Denied)
+            Nav.NavigateTo("access-denied", replace: true);
+        else if (Route == "login" && State.Profile is not null)
+            Nav.NavigateTo("./", replace: true);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    private void LocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(StateHasChanged);
+    private async Task Update() => await JS.InvokeVoidAsync("fuel.update");
+    public void Dispose()
+    {
+        State.Changed -= OnChanged;
+        Nav.LocationChanged -= LocationChanged;
+    }
+}

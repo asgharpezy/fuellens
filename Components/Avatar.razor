@@ -1,0 +1,14 @@
+<span class="avatar" title="@Person.FullName">
+    @if (!failed && Uri.TryCreate(Person.AvatarUrl, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith(".googleusercontent.com", StringComparison.OrdinalIgnoreCase))
+    {
+        <img src="@uri.AbsoluteUri" alt="" referrerpolicy="no-referrer" @onerror="() => failed = true" />
+    }
+    else
+    {
+        @Person.FullName.Trim().FirstOrDefault()
+    }
+</span>
+@code {
+    [Parameter, EditorRequired] public Profile Person { get; set; } = default!;
+    private bool failed;
+}

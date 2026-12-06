@@ -1,0 +1,108 @@
+@page "/settings"
+@inject AppState State
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+<PageTitle>Settings · FuelLens</PageTitle>
+<div class="page-head"><div><h1>Settings</h1><p>Manage your account and tracking preferences.</p></div></div>
+<div class="settings-grid">
+    @if (State.Profile is { } user)
+    {
+        <section class="panel settings-panel">
+            <div class="section-head"><h2>Your profile</h2><Avatar Person="user" /></div>
+            <strong>@user.FullName</strong><p class="muted">@user.Email</p>
+            <span class="pill neutral">@(State.IsDemo ? "Demo account" : "Google account")</span>
+            <hr />
+            <div class="settings-links">
+                <button class="button secondary" @onclick="Export"><Icon Name="download" Size="18" /> Export all data</button>
+                <a class="button secondary" href="install"><Icon Name="phone" Size="18" /> Install FuelLens</a>
+                <a class="text-link" href="privacy">Privacy policy</a><a class="text-link" href="terms">Terms and conditions</a>
+                <span class="small muted">FuelLens v1.0.0</span>
+            </div>
+            <button class="button quiet logout" @onclick="() => confirm = true"><Icon Name="logout" Size="18" /> Sign out</button>
+        </section>
+    }
+    <form class="panel form-panel settings-panel" @onsubmit="Save" @onsubmit:preventDefault>
+        <div class="section-head"><div><h2>Tracking preferences</h2><p>Choose how FuelLens displays and stores your records.</p></div><span class="tile-icon"><Icon Name="settings" /></span></div>
+        <div class="form-grid">
+            <label>Default vehicle <select @bind="vehicle"><option value="">No default vehicle</option>
+                @foreach (var item in State.Data.Vehicles.Where(v => v.IsActive)) { <option value="@item.Id">@item.VehicleName</option> }
+            </select></label>
+            <label>Appearance <select @bind="theme"><option>System</option><option>Light</option><option>Dark</option></select></label>
+            <label>Currency <select @bind="currency"><option value="INR">Indian Rupee (₹)</option></select></label>
+            <label>Distance unit <select @bind="unit"><option value="km">Kilometres (km)</option></select></label>
+            <label class="form-wide">Report timezone
+                <select @bind="timezone">
+                    @foreach (var zone in TimeZoneInfo.GetSystemTimeZones())
+                    {
+                        <option value="@zone.Id">@zone.Id</option>
+                    }
+                </select>
+            </label>
+            <label class="check-label form-wide"><input type="checkbox" @bind="photos" /> Keep optional photos in private storage</label>
+            <label class="check-label form-wide"><input type="checkbox" @bind="notify" @bind:after="AskNotification" /> Daily odometer reminder</label>
+            @if (notify)
+            {
+                <label>Reminder time <input type="time" @bind="reminder" required /></label>
+            }
+            <p class="small muted form-wide">Reminders require notification permission and an open FuelLens tab or window. Your device may pause them in the background.</p>
+        </div>
+        @if (error is not null) { <p class="inline-error" role="alert">@error</p> }
+        <div class="form-actions"><button class="button primary" disabled="@(busy || !State.Online && !State.IsDemo)">@(busy ? "Saving…" : "Save preferences")</button></div>
+    </form>
+</div>
+<Confirm Open="confirm" Busy="busy" Title="Sign out of FuelLens?" Action="Sign out" Accepted="SignOut" Cancelled="() => confirm = false">
+    @(State.Pending.Count > 0 ? $"Signing out clears this device’s cached records and discards {State.Pending.Count} unsynced entries." : "Signing out clears this device’s cached records.")
+</Confirm>
+@code {
+    private Guid? vehicle;
+    private string theme = "System", currency = "INR", unit = "km", timezone = "Asia/Kolkata";
+    private bool photos, notify, busy, confirm;
+    private TimeOnly? reminder;
+    private string? error;
+
+    protected override void OnInitialized()
+    {
+        var options = State.Data.Settings;
+        vehicle = options.DefaultVehicleId;
+        theme = options.Theme;
+        currency = options.Currency;
+        unit = options.DistanceUnit;
+        timezone = options.Timezone;
+        photos = options.RetainImages;
+        notify = options.ReminderEnabled;
+        reminder = TimeOnly.TryParse(options.ReminderTime, out var time) ? time : new TimeOnly(20, 0);
+    }
+    private async Task AskNotification()
+    {
+        if (!notify) return;
+        var result = await JS.InvokeAsync<string>("fuel.reminder.permission");
+        if (result == "granted") { error = null; return; }
+        notify = false;
+        error = "Notifications aren’t available or permitted in this browser. On iPhone, open the installed app to enable them.";
+    }
+    private async Task Save()
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await State.SavePreferencesAsync(new()
+            {
+                DefaultVehicleId = vehicle, Currency = currency, DistanceUnit = unit, Timezone = timezone,
+                Theme = theme, RetainImages = photos, ReminderEnabled = notify, ReminderTime = notify ? reminder?.ToString("HH:mm", CultureInfo.InvariantCulture) : null
+            });
+            State.Tell("Preferences saved.");
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+    private async Task Export() => await State.ExportAccountAsync();
+    private async Task SignOut()
+    {
+        busy = true;
+        try { await State.LogoutAsync(); Nav.NavigateTo("login", replace: true); }
+        catch (Exception ex) { State.Tell(ex.Message, true); }
+        finally { busy = false; }
+    }
+}

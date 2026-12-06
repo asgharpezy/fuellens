@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Models/Records.cs" Link="Records.cs" />
+    <Compile Include="../Services/CalculationService.cs" Link="CalculationService.cs" />
+    <Compile Include="../Services/HistoryRows.cs" Link="HistoryRows.cs" />
+    <Compile Include="../Helpers/Csv.cs" Link="Csv.cs" />
+  </ItemGroup>
+</Project>

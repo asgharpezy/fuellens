@@ -1,0 +1,54 @@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+<div class="chart-frame">
+    <canvas @ref="canvas" role="img" aria-label="@Label"></canvas>
+    @if (failed)
+    {
+        <p class="muted">Chart unavailable. Use the chart data below.</p>
+    }
+</div>
+<details class="chart-data">
+    <summary>View chart data</summary>
+    <div class="chart-table">
+        <table><thead><tr><th scope="col">Period</th><th scope="col">@Label</th></tr></thead>
+            <tbody>
+                @foreach (var point in Points)
+                {
+                    <tr><th scope="row">@point.Label</th><td>@Value(point)</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</details>
+@code {
+    [Parameter, EditorRequired] public string Metric { get; set; } = "expense";
+    [Parameter, EditorRequired] public string Label { get; set; } = "Fuel expenses";
+    [Parameter, EditorRequired] public TrendPoint[] Points { get; set; } = [];
+    private ElementReference canvas;
+    private bool failed;
+    private TrendPoint[]? rendered;
+    private string? metric;
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (ReferenceEquals(Points, rendered) && metric == Metric)
+            return;
+        rendered = Points;
+        metric = Metric;
+        try { await JS.InvokeVoidAsync("fuel.chart", canvas, Points, Metric); }
+        catch (JSException) { failed = true; StateHasChanged(); }
+    }
+
+    private string Value(TrendPoint point) => Metric switch
+    {
+        "distance" => point.Distance is { } distance ? CalculationService.Number(distance) + " km" : "—",
+        "consumption" => point.Consumption is { } litres ? CalculationService.Number(litres) + " L" : "—",
+        "mileage" => point.Mileage is { } mileage ? CalculationService.Number(mileage) + " km/L" : "—",
+        _ => CalculationService.Money(point.Expense)
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("fuel.chartDispose", canvas); }
+        catch (JSException) { }
+    }
+}

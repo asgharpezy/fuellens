@@ -1,0 +1,156 @@
+@page "/vehicles"
+@inject AppState State
+@inject NavigationManager Nav
+<PageTitle>Vehicles · FuelLens</PageTitle>
+
+<div class="page-head">
+    <div><h1>Vehicles</h1><p>Manage the vehicles you track in FuelLens.</p></div>
+    <button class="button primary" @onclick="New" disabled="@(!State.Online && !State.IsDemo)"><Icon Name="plus" /> Add Vehicle</button>
+</div>
+@if (!State.Online && !State.IsDemo)
+{
+    <p class="inline-info">Connect to the internet to add or change vehicles.</p>
+}
+@if (editor is { } form)
+{
+    <form class="panel form-panel vehicle-form" @onsubmit="Save" @onsubmit:preventDefault>
+        <div class="section-head"><div><h2>@(form.Version is null && !State.Data.Vehicles.Any(v => v.Id == form.Id) ? "New vehicle" : "Edit vehicle")</h2><p>Petrol and diesel vehicles support fuel and odometer entries. Other types support odometer entries.</p></div></div>
+        <div class="form-grid">
+            <label>Vehicle nickname <input @bind="form.Name" maxlength="60" required /></label>
+            <label>Vehicle type <select @bind="form.Type"><option>Car</option><option>Bike</option><option>Scooter</option><option>Other</option></select></label>
+            <label>Manufacturer <input @bind="form.Manufacturer" maxlength="60" required /></label>
+            <label>Model <input @bind="form.Model" maxlength="60" required /></label>
+            <label>Registration number <small>Optional</small><input @bind="form.Registration" maxlength="30" /></label>
+            <label>Fuel type <select @bind="form.Fuel" disabled="@HasFuel"><option>Petrol</option><option>Diesel</option><option>CNG</option><option>Electric</option><option>Other</option></select></label>
+            <label>Initial odometer (km) <input type="number" min="0" max="9999999999.99" step="0.01" @bind="form.Initial" required /></label>
+            @if (form.Fuel is "Petrol" or "Diesel")
+            {
+                <label>Tank capacity (L) <small>Optional</small><input type="number" min="0.01" max="9999.99" step="0.01" @bind="form.Capacity" /></label>
+                <label>Expected mileage (km/L) <small>Optional</small><input type="number" min="0.01" max="9999.99" step="0.01" @bind="form.Mileage" /></label>
+            }
+            @if (form.Active)
+            {
+                <label class="check-label"><input type="checkbox" @bind="form.Default" /> Make this my default vehicle</label>
+            }
+        </div>
+        <PhotoInput @key="form.Id" @ref="photo" Label="Vehicle photo" ExistingPath="@form.Image" />
+        @if (error is not null) { <p class="inline-error" role="alert">@error</p> }
+        <div class="form-actions"><button type="button" class="button secondary" @onclick="Close">Cancel</button><button class="button primary" disabled="@busy">@(busy ? "Saving…" : "Save vehicle")</button></div>
+    </form>
+}
+@if (State.Data.Vehicles.Length == 0 && editor is null)
+{
+    <section class="panel empty"><span class="tile-icon"><Icon Name="car" Size="28" /></span><h2>Your garage is empty</h2><p>Add a vehicle to start tracking fuel and distance.</p></section>
+}
+<div class="vehicle-cards">
+    @foreach (var vehicle in State.Data.Vehicles.OrderByDescending(v => v.IsActive).ThenByDescending(v => v.IsDefault).ThenBy(v => v.VehicleName))
+    {
+        <article class="panel vehicle-card">
+            <div class="section-head"><span class="tile-icon"><Icon Name="car" Size="25" /></span>
+                @if (vehicle.IsDefault) { <span class="pill">Default</span> } else if (!vehicle.IsActive) { <span class="pill neutral">Archived</span> }
+            </div>
+            <h2>@vehicle.VehicleName</h2><p>@vehicle.Manufacturer @vehicle.Model · @vehicle.FuelType</p>
+            @if (vehicle.RegistrationNumber is { } registration) { <span class="registration">@registration</span> }
+            <div class="vehicle-actions">
+                @if (vehicle.IsActive)
+                {
+                    <button class="button quiet" @onclick="() => Select(vehicle)" disabled="@(State.SelectedVehicle?.Id == vehicle.Id)">@(State.SelectedVehicle?.Id == vehicle.Id ? "Selected" : "Select")</button>
+                }
+                <button class="icon-button" title="Edit vehicle" aria-label="Edit vehicle" @onclick="() => Edit(vehicle)" disabled="@(!State.Online && !State.IsDemo)"><Icon Name="edit" Size="18" /></button>
+                @if (vehicle.IsActive)
+                {
+                    <button class="icon-button" title="Archive vehicle" aria-label="Archive vehicle" @onclick="() => archive = vehicle" disabled="@(!State.Online && !State.IsDemo)"><Icon Name="archive" Size="18" /></button>
+                }
+                else
+                {
+                    <button class="button quiet" @onclick="() => SetActive(vehicle, true)" disabled="@(!State.Online && !State.IsDemo || busy)">Restore</button>
+                }
+            </div>
+        </article>
+    }
+</div>
+<Confirm Open="@(archive is not null)" Title="Archive this vehicle?" Action="Archive vehicle" Busy="busy"
+         Accepted="() => SetActive(archive!, false)" Cancelled="() => archive = null">The vehicle’s history will remain available. You can restore it from the garage.</Confirm>
+
+@code {
+    [SupplyParameterFromQuery(Name = "new")] public bool OpenNew { get; set; }
+    private VehicleEditor? editor;
+    private Vehicle? archive;
+    private PhotoInput? photo;
+    private bool busy, opened;
+    private string? error;
+    private bool HasFuel => State.Data.FuelEntries.Any(item => item.VehicleId == editor?.Id);
+    protected override void OnParametersSet()
+    {
+        if (OpenNew && !opened && (State.Online || State.IsDemo))
+        {
+            opened = true;
+            New();
+        }
+    }
+    private void New() => Edit(new Vehicle { IsDefault = State.Data.Vehicles.All(v => !v.IsActive) });
+    private void Edit(Vehicle vehicle) { editor = new(vehicle); error = null; }
+    private void Select(Vehicle vehicle) { State.Select(vehicle.Id); State.Tell($"{vehicle.VehicleName} selected."); }
+    private void Close()
+    {
+        editor = null;
+        if (OpenNew) Nav.NavigateTo("vehicles", replace: true);
+    }
+    private async Task SetActive(Vehicle vehicle, bool active)
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            await State.SaveVehicleAsync(vehicle with { IsActive = active, IsDefault = active && vehicle.IsDefault });
+            archive = null;
+            State.Tell(active ? "Vehicle restored." : "Vehicle archived.");
+        }
+        catch (Exception ex) { State.Tell(ex.Message, true); }
+        finally { busy = false; }
+    }
+
+    private async Task Save()
+    {
+        if (editor is null || busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(editor.Name) || string.IsNullOrWhiteSpace(editor.Manufacturer) || string.IsNullOrWhiteSpace(editor.Model))
+                throw new InvalidOperationException("Enter a nickname, manufacturer and model.");
+            var first = State.Data.OdometerLogs.Where(item => item.VehicleId == editor.Id).MinBy(item => item.ReadingDate);
+            if (first is not null && first.ReadingType != "Replacement" && first.OdometerReading < editor.Initial)
+                throw new InvalidOperationException("The initial odometer must be at or below the first recorded reading.");
+            var tracksLitres = editor.Fuel is "Petrol" or "Diesel";
+            var vehicle = new Vehicle { Id = editor.Id, VehicleName = editor.Name.Trim(), VehicleType = editor.Type,
+                Manufacturer = editor.Manufacturer.Trim(), Model = editor.Model.Trim(), RegistrationNumber = editor.Registration?.Trim(),
+                FuelType = editor.Fuel, InitialOdometer = editor.Initial, ExpectedMileage = tracksLitres ? editor.Mileage : null,
+                TankCapacity = tracksLitres ? editor.Capacity : null, ImagePath = photo?.SavedPath, IsDefault = editor.Default,
+                IsActive = editor.Active, UpdatedAt = editor.Version };
+            await State.SaveVehicleAsync(vehicle, photo is null ? null : await photo.ImageAsync(State.Data.Settings.RetainImages));
+            Close();
+            State.Tell("Vehicle saved.");
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private sealed class VehicleEditor(Vehicle vehicle)
+    {
+        public Guid Id { get; } = vehicle.Id;
+        public string Name { get; set; } = vehicle.VehicleName;
+        public string Type { get; set; } = vehicle.VehicleType;
+        public string Manufacturer { get; set; } = vehicle.Manufacturer;
+        public string Model { get; set; } = vehicle.Model;
+        public string? Registration { get; set; } = vehicle.RegistrationNumber;
+        public string Fuel { get; set; } = vehicle.FuelType;
+        public decimal Initial { get; set; } = vehicle.InitialOdometer;
+        public decimal? Capacity { get; set; } = vehicle.TankCapacity;
+        public decimal? Mileage { get; set; } = vehicle.ExpectedMileage;
+        public bool Default { get; set; } = vehicle.IsDefault;
+        public bool Active { get; } = vehicle.IsActive;
+        public string? Image { get; } = vehicle.ImagePath;
+        public DateTimeOffset? Version { get; } = vehicle.UpdatedAt;
+    }
+}

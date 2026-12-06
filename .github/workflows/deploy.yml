@@ -1,0 +1,101 @@
+name: Build and deploy FuelLens
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Pages build to publish
+        type: choice
+        required: true
+        default: demo
+        options:
+          - demo
+          - production
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore FuelLens.slnx
+      - run: dotnet build FuelLens.slnx --no-restore -c Release
+      - run: dotnet test Tests/FuelLens.Tests.csproj --no-build -c Release
+      - run: bash Tests/run-postgres-tests.sh
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGDATABASE: postgres
+          PGPASSWORD: local-ci-only
+      - name: Install Chromium test tools
+        run: |
+          python3 -m pip install playwright==1.65.3
+          python3 -m playwright install --with-deps chromium
+      - name: Verify published routing, OCR and offline sync
+        env:
+          FUELLENS_SUPABASE_URL: https://mock.supabase.co
+          FUELLENS_SUPABASE_PUBLISHABLE_KEY: sb_publishable_browser_test
+        run: |
+          python3 scripts/publish.py --demo --output artifacts/browser
+          python3 scripts/serve-preview.py artifacts/browser/wwwroot &
+          preview_pid=$!
+          trap 'kill "$preview_pid"' EXIT
+          curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4173/fuellens/ -o /dev/null
+          python3 Tests/browser-smoke.py
+
+  package:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: github-pages-build
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore FuelLens.csproj
+      - name: Publish public demo
+        if: inputs.release == 'demo'
+        run: python3 scripts/publish.py --demo --base /fuellens/ --output artifacts/pages
+      - name: Publish connected app
+        if: inputs.release == 'production'
+        run: python3 scripts/publish.py --base /fuellens/ --output artifacts/pages
+        env:
+          FUELLENS_SUPABASE_URL: ${{ vars.FUELLENS_SUPABASE_URL }}
+          FUELLENS_SUPABASE_PUBLISHABLE_KEY: ${{ vars.FUELLENS_SUPABASE_PUBLISHABLE_KEY }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: artifacts/pages/wwwroot
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: fuel-lens-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy approved Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,116 @@
+@inject IJSRuntime JS
+@inject AppState State
+<section class="photo-panel">
+    <div class="section-head"><div><h3>@Label</h3><p>@(Recognize ? "Capture or upload a photo to read the odometer." : "Optional photo for this record.")</p></div></div>
+    <div class="photo-actions">
+        <label class="button secondary photo-button"><Icon Name="camera" Size="18" /> Camera
+            <input type="file" accept="image/*" capture="environment" aria-label="@($"Capture {Label.ToLowerInvariant()}")" @ref="camera" @onchange="() => Load(camera)" disabled="@reading" />
+        </label>
+        <label class="button secondary photo-button"><Icon Name="image" Size="18" /> Upload
+            <input type="file" accept="image/*" aria-label="@($"Upload {Label.ToLowerInvariant()}")" @ref="gallery" @onchange="() => Load(gallery)" disabled="@reading" />
+        </label>
+        @if (existing || ExistingPath is not null && !removed)
+        {
+            <button type="button" class="button quiet" @onclick="Remove" disabled="@reading">Remove photo</button>
+        }
+        @if (ExistingPath is not null && !removed && !existing)
+        {
+            <button type="button" class="button quiet" @onclick="Preview">View saved photo</button>
+        }
+    </div>
+    <canvas class="photo-preview" hidden="@(!existing)" @ref="canvas" aria-label="@Label"></canvas>
+    @if (previewUrl is not null)
+    {
+        <img class="saved-photo" alt="@Label" src="@previewUrl" />
+    }
+    @if (existing)
+    {
+        <p class="small muted">Drag over the image to crop. Rotate or reset the crop if needed.</p>
+        <div class="photo-actions">
+            <button type="button" class="button quiet" @onclick="Rotate" disabled="@reading">Rotate 90°</button>
+            <button type="button" class="button quiet" @onclick="Reset" disabled="@reading">Reset crop</button>
+            @if (Recognize)
+            {
+                <button type="button" class="button primary" @onclick="Read" disabled="@reading">@(reading ? "Reading image…" : "Read odometer")</button>
+            }
+        </div>
+    }
+    @if (feedback is not null)
+    {
+        <p class="small" role="status">@feedback</p>
+    }
+</section>
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "Odometer photo";
+    [Parameter] public string? ExistingPath { get; set; }
+    [Parameter] public bool Recognize { get; set; }
+    [Parameter] public decimal? Previous { get; set; }
+    [Parameter] public decimal? Next { get; set; }
+    [Parameter] public EventCallback<OcrResult> Detected { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    private ElementReference camera;
+    private ElementReference gallery;
+    private ElementReference canvas;
+    private bool existing;
+    private bool removed;
+    private bool reading;
+    private string? feedback;
+    private string? previewUrl;
+    public string? SavedPath => removed ? null : ExistingPath;
+    public bool IsBusy => reading;
+    public bool PreserveQueuedPhoto => !removed && !existing;
+
+    public async Task<string?> ImageAsync(bool retain) =>
+        existing && retain ? await JS.InvokeAsync<string>("fuel.compress", canvas) : null;
+
+    private async Task Load(ElementReference input)
+    {
+        feedback = null;
+        try
+        {
+            if (await JS.InvokeAsync<bool>("fuel.photo", input, canvas))
+            {
+                existing = true;
+                previewUrl = null;
+                await Changed.InvokeAsync();
+            }
+        }
+        catch (JSException ex) { feedback = FirstLine(ex.Message); }
+    }
+
+    private async Task Read()
+    {
+        reading = true;
+        feedback = null;
+        try
+        {
+            var result = await JS.InvokeAsync<OcrResult>("fuel.recognize", canvas, Previous, Next);
+            if (result.Value is null)
+                feedback = "A matching odometer reading could not be found. Try a tighter crop or enter the reading manually.";
+            else
+            {
+                feedback = $"Detected {CalculationService.Number(result.Value.Value, "N0")} km · {result.Confidence ?? 0:0}% OCR confidence. Check the digits before confirming.";
+                await Detected.InvokeAsync(result);
+            }
+        }
+        catch (JSException ex) { feedback = $"OCR could not complete. You can enter the reading manually. {FirstLine(ex.Message)}"; }
+        finally { reading = false; }
+    }
+
+    private async Task Remove()
+    {
+        removed = true;
+        existing = false;
+        feedback = null;
+        previewUrl = null;
+        await Changed.InvokeAsync();
+    }
+    private async Task Preview()
+    {
+        try { previewUrl = await State.PhotoAsync(ExistingPath); }
+        catch (Exception ex) { feedback = ex.Message; }
+    }
+    private async Task Rotate() { await JS.InvokeVoidAsync("fuel.rotate", canvas); await Changed.InvokeAsync(); }
+    private async Task Reset() { await JS.InvokeVoidAsync("fuel.cropReset", canvas); await Changed.InvokeAsync(); }
+    private static string FirstLine(string message) => message.Split('\n')[0];
+}

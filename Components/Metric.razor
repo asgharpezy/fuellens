@@ -1,0 +1,14 @@
+<article class="panel metric">
+    <span class="tile-icon @Tone"><Icon Name="@IconName" Size="19" /></span>
+    <p>@Name</p>
+    <strong>@Value @if (Unit is not null && Value != "—") { <small>@Unit</small> }</strong>
+    <span class="metric-detail">@Detail</span>
+</article>
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public string? Unit { get; set; }
+    [Parameter] public string? Detail { get; set; }
+    [Parameter] public string IconName { get; set; } = "info";
+    [Parameter] public string Tone { get; set; } = "leaf";
+}

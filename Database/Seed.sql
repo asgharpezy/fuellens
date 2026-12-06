@@ -1,0 +1,6 @@
+-- Replace this example before running in FuelLens-DEV or FuelLens-PROD.
+-- INSERT INTO public.approved_users (email) VALUES ('replace-me@gmail.com')
+-- ON CONFLICT (email) DO UPDATE SET is_active = true;
+--
+-- Revoke access at any time by setting is_active to false for the address.
+-- Previously issued photo URLs expire after two minutes.

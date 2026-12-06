@@ -1,0 +1,61 @@
+<div class="period-picker">
+    <div class="segmented" role="group" aria-label="Report period">
+        @foreach (var period in Periods)
+        {
+            <button type="button" aria-pressed="@(Period == period)" class="@(Period == period ? "selected" : "")" @onclick="() => Select(period)">@period</button>
+        }
+    </div>
+    @if (Period == "Custom")
+    {
+        <div class="custom-range">
+            <label>From <input type="date" @bind="start" @bind:after="Apply" /></label>
+            <label>Through <input type="date" @bind="end" @bind:after="Apply" /></label>
+            @if (start > end)
+            {
+                <span class="field-error">Choose an end date on or after the start date.</span>
+            }
+            else if (end.DayNumber - start.DayNumber > 3660)
+            {
+                <span class="field-error">Choose a date range of ten years or less.</span>
+            }
+        </div>
+    }
+</div>
+@code {
+    [Parameter] public string Timezone { get; set; } = "Asia/Kolkata";
+    [Parameter] public string Initial { get; set; } = "Monthly";
+    [Parameter] public bool ShowAll { get; set; }
+    [Parameter] public EventCallback<DateRange?> Changed { get; set; }
+    private string Period { get; set; } = "Monthly";
+    private DateOnly start;
+    private DateOnly end;
+    private IEnumerable<string> Periods => ShowAll ? ["All", "Daily", "Weekly", "Monthly", "Yearly", "Custom"] :
+        ["Daily", "Weekly", "Monthly", "Yearly", "Custom"];
+
+    protected override void OnInitialized()
+    {
+        Period = Initial;
+        var range = DateRange.For("Monthly", CalculationService.Today(Timezone));
+        start = range.Start;
+        end = range.End;
+    }
+
+    private async Task Select(string period)
+    {
+        Period = period;
+        if (period == "All")
+        {
+            await Changed.InvokeAsync(null);
+            return;
+        }
+        if (period != "Custom")
+        {
+            var range = DateRange.For(period, CalculationService.Today(Timezone));
+            start = range.Start;
+            end = range.End;
+        }
+        await Apply();
+    }
+
+    private Task Apply() => start <= end && end.DayNumber - start.DayNumber <= 3660 ? Changed.InvokeAsync(new(start, end)) : Task.CompletedTask;
+}

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="FuelLens.csproj" />
+  <Project Path="Tests/FuelLens.Tests.csproj" />
+</Solution>

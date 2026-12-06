@@ -1,0 +1,128 @@
+@page "/history"
+@implements IDisposable
+@inject AppState State
+@inject CalculationService Calc
+@inject IJSRuntime JS
+<PageTitle>History · FuelLens</PageTitle>
+<div class="page-head">
+    <div><h1>History</h1><p>Find, review and export fuel and odometer records.</p></div>
+    <button class="button secondary" @onclick="Export"><Icon Name="download" Size="18" /> Export CSV</button>
+</div>
+@if (State.Pending.Count > 0)
+{
+    <div class="panel pending-panel">
+        <div><h2>@State.Pending.Count pending @(State.Pending.Count == 1 ? "entry" : "entries")</h2>
+            <p>@(State.Online ? "Review entries that need attention, or retry syncing." : "Saved on this device. Entries sync when you reconnect.")</p></div>
+        <button class="button secondary" @onclick="() => State.SynchronizeAsync(true)" disabled="@(!State.Online || State.Syncing)">@(State.Syncing ? "Syncing…" : "Retry sync")</button>
+        @foreach (var item in State.Pending.Where(item => item.Error is not null))
+        {
+            <div class="pending-error"><p>@item.Error</p><a class="text-link" href="@((item.Fuel is null ? "odometer/" : "add-fuel/") + item.Log.Id)">Review entry</a></div>
+        }
+    </div>
+}
+<section class="panel history-panel">
+    <div class="history-filters">
+        <label class="history-search"><span>Search</span><input type="search" placeholder="Vehicle, station, notes…" @bind="search" @bind:event="oninput" @bind:after="Reset" /></label>
+        <label>Vehicle <select @bind="vehicle" @bind:after="Reset"><option value="">All vehicles</option>
+            @foreach (var item in State.Data.Vehicles) { <option value="@item.Id">@item.VehicleName</option> }
+        </select></label>
+        <label>Entry type <select @bind="type" @bind:after="Reset"><option value="">All entries</option><option value="fuel">Fuel</option><option value="odometer">Odometer</option></select></label>
+        <label>Sort by <select @bind="sort" @bind:after="Reset"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="cost">Highest amount</option></select></label>
+    </div>
+    <PeriodPicker Timezone="@State.Data.Settings.Timezone" Initial="All" ShowAll="true" Changed="DateChanged" />
+    @{ var rows = Filtered(); }
+    <div class="section-head history-count"><h2>Transactions</h2><p>@rows.Length @(rows.Length == 1 ? "result" : "results")</p></div>
+    @if (rows.Length == 0)
+    {
+        <div class="empty"><span class="tile-icon"><Icon Name="history" Size="25" /></span><h3>No matching records</h3><p>Change the filters or add an entry.</p><a class="button primary" href="add-fuel">Add Entry</a></div>
+    }
+    @foreach (var row in rows.Skip(page * PageSize).Take(PageSize))
+    {
+        <article class="history-row">
+            <span class="tile-icon @(row.Fuel is null ? "blue" : "leaf")"><Icon Name="@(row.Fuel is null ? "gauge" : "fuel")" Size="19" /></span>
+            <div class="history-title"><strong>@row.Title</strong><small>@(row.Vehicle?.VehicleName ?? "Vehicle") · @TimeZoneInfo.ConvertTime(row.Log.ReadingDate, Zone).ToString("d MMM yyyy, h:mm tt")</small>
+                @if ((row.Fuel?.Notes ?? row.Log.Notes) is { } note) { <p class="small muted">@note</p> }
+            </div>
+            <div class="history-reading"><strong>@CalculationService.Number(row.Log.OdometerReading, "N2") km</strong>
+                <small>@(row.Segment is null ? "Distance unavailable" : CalculationService.Number(row.Segment.Distance) + (row.Segment.Start == row.Segment.End ? " km same day" : " km across days"))</small>
+            </div>
+            <div class="history-amount">
+               @if (row.Fuel is { } fuel) { <strong>@CalculationService.Money(fuel.Amount)</strong><small>@CalculationService.Number(fuel.FuelQuantity, "N3") L</small> }
+            </div>
+            <div class="row-actions">
+                @if (row.Log.ImagePath is not null)
+                {
+                    <button class="icon-button" title="Odometer photo" aria-label="Preview odometer photo" @onclick="() => Preview(row.Log.ImagePath)"><Icon Name="image" Size="17" /></button>
+                }
+                @if (row.Fuel?.ReceiptImagePath is { } receipt)
+                {
+                    <button class="icon-button" title="Receipt photo" aria-label="Preview receipt photo" @onclick="() => Preview(receipt)"><Icon Name="camera" Size="17" /></button>
+                }
+                <a class="icon-button" href="@row.EditUrl" title="Edit entry" aria-label="Edit entry"><Icon Name="edit" Size="17" /></a>
+                <button class="icon-button" title="Delete entry" aria-label="Delete entry" @onclick="() => deleting = row"><Icon Name="trash" Size="17" /></button>
+            </div>
+        </article>
+    }
+    @if (rows.Length > PageSize)
+    {
+        <div class="pagination"><button class="button secondary" @onclick="() => page--" disabled="@(page == 0)">Previous</button>
+            <span>Page @(page + 1) of @((rows.Length + PageSize - 1) / PageSize)</span>
+            <button class="button secondary" @onclick="() => page++" disabled="@((page + 1) * PageSize >= rows.Length)">Next</button></div>
+    }
+</section>
+<Confirm Open="@(deleting is not null)" Busy="busy" Title="Delete this entry?" Action="Delete entry" Accepted="Delete" Cancelled="() => deleting = null">
+    Deleting this record will update the affected distance and mileage reports.
+</Confirm>
+@if (photoUrl is not null)
+{
+    <dialog @ref="photoDialog" class="dialog photo-dialog" @oncancel="ClosePhoto">
+        <div class="section-head"><h2>Saved photo</h2><button class="icon-button" aria-label="Close photo" @onclick="ClosePhoto"><Icon Name="close" /></button></div>
+        <img class="saved-photo" src="@photoUrl" alt="Photo attached to the transaction" />
+    </dialog>
+}
+@code {
+    private const int PageSize = 10;
+    private string search = "", vehicle = "", type = "", sort = "new";
+    private int page;
+    private DateRange? range;
+    private HistoryRow? deleting;
+    private bool busy;
+    private string? photoUrl;
+    private ElementReference photoDialog;
+    private HistoryRow[] all = [];
+    private TimeZoneInfo Zone => CalculationService.Zone(State.Data.Settings.Timezone);
+    protected override void OnInitialized() { all = HistoryRow.All(State.Data, Calc); State.Changed += Changed; }
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (photoUrl is not null)
+            await JS.InvokeVoidAsync("fuel.dialog", photoDialog);
+    }
+    private void Changed() => _ = InvokeAsync(() => { all = HistoryRow.All(State.Data, Calc); Reset(); StateHasChanged(); });
+    private void DateChanged(DateRange? dates) { range = dates; Reset(); }
+    private void Reset() => page = 0;
+    private HistoryRow[] Filtered()
+    {
+        var query = all.Where(row => (vehicle.Length == 0 || row.Log.VehicleId.ToString() == vehicle)
+            && (type.Length == 0 || (type == "fuel") == (row.Fuel is not null))
+            && (range is null || range.Value.Contains(CalculationService.Day(row.Log.ReadingDate, Zone)))
+            && (search.Length == 0 || new[] { row.Title, row.Vehicle?.VehicleName, row.Fuel?.Location, row.Fuel?.Notes, row.Log.Notes }
+                .Any(text => text?.Contains(search, StringComparison.OrdinalIgnoreCase) == true)));
+        return sort switch { "old" => query.OrderBy(row => row.Log.ReadingDate).ToArray(), "cost" => query.OrderByDescending(row => row.Fuel?.Amount).ToArray(), _ => query.ToArray() };
+    }
+    private async Task Export() => await State.ExportAsync(HistoryRow.ToCsv(Filtered(), State.Data.Settings.Timezone));
+    private async Task Delete()
+    {
+        if (deleting is null || busy) return;
+        busy = true;
+        try { await State.DeleteEntryAsync(deleting.Log.Id); deleting = null; State.Tell("Entry deleted."); }
+        catch (Exception ex) { State.Tell(ex.Message, true); }
+        finally { busy = false; }
+    }
+    private async Task Preview(string? path)
+    {
+        try { photoUrl = await State.PhotoAsync(path); }
+        catch (Exception ex) { State.Tell(ex.Message, true); }
+    }
+    private void ClosePhoto() => photoUrl = null;
+    public void Dispose() => State.Changed -= Changed;
+}
