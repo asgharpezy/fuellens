@@ -43,6 +43,9 @@ jobs:
           PGUSER: postgres
           PGDATABASE: postgres
           PGPASSWORD: local-ci-only
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
       - name: Install Chromium test tools
         run: |
           python3 -m pip install playwright==1.65.3
