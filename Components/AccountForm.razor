@@ -1,0 +1,99 @@
+@inject AppState State
+@inject NavigationManager Nav
+<PageTitle>@(Register ? "Create account" : "Sign in") · FuelLens</PageTitle>
+<div class="login-shell">
+    <div class="login-art" aria-hidden="true">
+        <div class="login-art-mark"><Icon Name="fuel" Size="92" /></div>
+        <div class="art-lines"></div>
+        <span class="art-road"></span>
+    </div>
+    <section class="login-card">
+        <a class="brand" href="login"><img src="icons/favicon.svg" alt="" width="42" height="42" /><span>Fuel<span class="brand-accent">Lens</span></span></a>
+        @if (Register)
+        {
+            <h1>Create your account</h1>
+        }
+        else
+        {
+            <h1>Track every drop.<br />Know every kilometre.</h1>
+            <p class="muted">Your fuel expenses, odometer readings and mileage in one place.</p>
+        }
+        @if ((error ?? State.SignInError) is { } failure)
+        {
+            <p class="inline-error" role="alert">@failure</p>
+        }
+        @if (State.Configured)
+        {
+            <form class="login-form" @key="Register" @onsubmit="Submit" @onsubmit:preventDefault>
+                <label for="account-username">Username</label>
+                <input id="account-username" name="username" @bind="username" @bind:event="oninput" required maxlength="24"
+                       autocomplete="username" autocapitalize="none" spellcheck="false" />
+                <label for="account-password">Password</label>
+                <input id="account-password" name="password" type="password" @bind="password" @bind:event="oninput" required maxlength="72"
+                       minlength="@(Register ? "12" : null)" autocomplete="@(Register ? "new-password" : "current-password")"
+                       aria-describedby="@(Register ? "register-note" : null)" />
+                @if (Register)
+                {
+                    <p id="register-note" class="small muted">Use at least 12 characters. New accounts need approval from your FuelLens administrator.</p>
+                }
+                <button class="button primary" type="submit" disabled="@(working || !State.Online)">
+                    @(working ? "Please wait…" : Register ? "Create account" : "Sign in")
+                </button>
+                @if (!State.Online)
+                {
+                    <p class="small muted">Connect to the internet to continue.</p>
+                }
+            </form>
+            <a class="text-link login-switch" href="@(Register ? "login" : "register")">@(Register ? "Already registered? Sign in" : "New to FuelLens? Create an account")</a>
+        }
+        else if (!State.DemoEnabled)
+        {
+            <p class="small muted">Account sign-in is currently unavailable.</p>
+        }
+        @if (State.DemoEnabled)
+        {
+            @if (!State.Configured)
+            {
+                <p class="small muted">Try FuelLens with sample vehicles and transactions.</p>
+            }
+            <button class="button @(State.Configured ? "secondary" : "primary")" @onclick="Preview">Explore sample data <Icon Name="arrow" Size="17" /></button>
+        }
+        <footer><a href="privacy">Privacy policy</a><a href="terms">Terms and conditions</a><a href="install">Install</a><span>v1.0.0</span></footer>
+    </section>
+</div>
+@code {
+    [Parameter] public bool Register { get; set; }
+    private bool working;
+    private string username = "";
+    private string password = "";
+    private string? error;
+
+    private async Task Submit()
+    {
+        if (working || !State.Online)
+            return;
+        working = true;
+        error = null;
+        try
+        {
+            var submittedPassword = password;
+            password = "";
+            await State.AuthenticateAsync(username, submittedPassword, Register);
+            if (State.Denied)
+                Nav.NavigateTo("access-denied", replace: true);
+            else if (State.Profile is not null)
+                Nav.NavigateTo("./", replace: true);
+            else
+                error = "FuelLens could not load your account. Check your connection and try again.";
+        }
+        catch (JSException ex) { error = ex.Message.Split('\n')[0]; }
+        catch (Exception ex) { error = ex.Message; }
+        finally { working = false; }
+    }
+
+    private async Task Preview()
+    {
+        try { await State.EnterDemoAsync(); Nav.NavigateTo("./", replace: true); }
+        catch (Exception ex) { error = ex.Message; }
+    }
+}

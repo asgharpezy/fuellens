@@ -184,9 +184,15 @@ def mocked_account(browser, approved):
         route.fulfill(status=status, headers=headers, content_type="application/json", body=json.dumps(value))
 
     context.route("https://mock.supabase.co/**", supabase)
-    page.goto(args.url)
+    page.goto(args.url + ("login/" if not approved else ""))
     if not approved:
-        page.get_by_role("link", name="New to FuelLens? Create an account").click(timeout=30_000)
+        expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible(timeout=30_000)
+        page.get_by_role("link", name="New to FuelLens? Create an account").click()
+        expect(page.get_by_role("heading", name="Create your account")).to_be_visible()
+        page.get_by_role("link", name="Already registered? Sign in").click()
+        expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
+        page.get_by_role("link", name="New to FuelLens? Create an account").click()
+        expect(page.get_by_role("heading", name="Create your account")).to_be_visible()
         page.get_by_label("Username", exact=True).fill("Driver_One")
         page.get_by_label("Password", exact=True).fill(credentials["password"])
         page.get_by_role("button", name="Create account", exact=True).click()
