@@ -40,50 +40,15 @@ public sealed class AppState(AuthService auth, SupabaseService api, IJSRuntime j
             connection = DotNetObjectReference.Create(this);
             Online = await js.InvokeAsync<bool>("fuel.bind", connection);
             var account = await auth.InitializeAsync();
-            var previous = await js.InvokeAsync<CachedAccount?>("fuel.cache.get", "account");
-            if (account is not null && previous?.Profile.Id.ToString() != account)
+            if (account is not null)
+                await LoadAccountAsync(account);
+            else
             {
-                await js.InvokeVoidAsync("fuel.cache.claim", account);
-                previous = null;
+                if (await js.InvokeAsync<CachedAccount?>("fuel.cache.get", "account") is { } previous)
+                    await js.InvokeVoidAsync("fuel.cache.clear", previous.Profile.Id.ToString());
+                if (DemoEnabled && await js.InvokeAsync<bool>("fuel.demo", "read"))
+                    await EnterDemoAsync();
             }
-            if (account is not null && Online)
-            {
-                try
-                {
-                    Profile = await api.ProfileAsync();
-                    Denied = Profile is null;
-                    if (Denied)
-                        await js.InvokeVoidAsync("fuel.cache.clear", account);
-                }
-                catch (HttpRequestException) { Online = false; }
-                catch (JSException) { Online = false; }
-                catch (ApiException ex) when (ex.AccessDenied)
-                {
-                    await js.InvokeVoidAsync("fuel.cache.clear", account);
-                    throw;
-                }
-            }
-            if (account is not null && !Denied)
-            {
-                Profile ??= previous?.Profile;
-                if (Profile is not null)
-                {
-                    server = await js.InvokeAsync<Snapshot?>("fuel.cache.get", DataKey) ?? Snapshot.Empty;
-                    Pending = await ReadQueueAsync();
-                    ApplyPending();
-                    if (Online)
-                    {
-                        await RememberAccountAsync();
-                        await SynchronizeAsync();
-                    }
-                    await ApplyThemeAsync(Data.Settings.Theme);
-                    await js.InvokeVoidAsync("fuel.reminder.configure", Data.Settings.ReminderEnabled, Data.Settings.ReminderTime, Data.Settings.Timezone);
-                }
-            }
-            else if (DemoEnabled && !Denied && await js.InvokeAsync<bool>("fuel.demo", "read"))
-                await EnterDemoAsync();
-            else if (account is null && previous is not null)
-                await js.InvokeVoidAsync("fuel.cache.clear", previous.Profile.Id.ToString());
         }
         catch (Exception ex) { SignInError = ex.Message; }
         finally
@@ -93,7 +58,62 @@ public sealed class AppState(AuthService auth, SupabaseService api, IJSRuntime j
         }
     }
 
-    public ValueTask GoogleAsync() => auth.SignInAsync();
+    public async Task AuthenticateAsync(string username, string password, bool register)
+    {
+        RequireOnline();
+        var account = await auth.AuthenticateAsync(username, password, register);
+        await js.InvokeVoidAsync("fuel.demo", "disable");
+        SelectedId = null;
+        IsDemo = false;
+        SignInError = null;
+        await LoadAccountAsync(account);
+        Notify();
+    }
+
+    private async Task LoadAccountAsync(string account)
+    {
+        Profile = null;
+        Denied = false;
+        var previous = await js.InvokeAsync<CachedAccount?>("fuel.cache.get", "account");
+        await js.InvokeVoidAsync("fuel.cache.claim", account);
+        if (previous?.Profile.Id.ToString() != account)
+            previous = null;
+
+        if (Online)
+        {
+            try
+            {
+                Profile = await api.ProfileAsync();
+                Denied = Profile is null;
+                if (Denied)
+                    await js.InvokeVoidAsync("fuel.cache.clear", account);
+            }
+            catch (HttpRequestException) { Online = false; }
+            catch (JSException) { Online = false; }
+            catch (ApiException ex) when (ex.AccessDenied)
+            {
+                await js.InvokeVoidAsync("fuel.cache.clear", account);
+                throw;
+            }
+        }
+        if (Denied)
+            return;
+
+        Profile ??= previous?.Profile;
+        if (Profile is null)
+            return;
+
+        server = await js.InvokeAsync<Snapshot?>("fuel.cache.get", DataKey) ?? Snapshot.Empty;
+        Pending = await ReadQueueAsync();
+        ApplyPending();
+        if (Online)
+        {
+            await RememberAccountAsync();
+            await SynchronizeAsync();
+        }
+        await ApplyThemeAsync(Data.Settings.Theme);
+        await js.InvokeVoidAsync("fuel.reminder.configure", Data.Settings.ReminderEnabled, Data.Settings.ReminderTime, Data.Settings.Timezone);
+    }
 
     public async Task EnterDemoAsync()
     {
@@ -177,6 +197,40 @@ public sealed class AppState(AuthService auth, SupabaseService api, IJSRuntime j
         await ApplyThemeAsync(preferences.Theme);
         await js.InvokeVoidAsync("fuel.reminder.configure", preferences.ReminderEnabled, preferences.ReminderTime, preferences.Timezone);
         ApplyPending();
+    }
+
+    public async Task SaveOilChangeAsync(OilChange item)
+    {
+        RequireAccount();
+        if (IsDemo)
+        {
+            if (server.OilChanges.Any(previous => previous.Id != item.Id && previous.VehicleId == item.VehicleId
+                && previous.ChangedOn == item.ChangedOn && previous.OilChangeKm == item.OilChangeKm))
+                throw new InvalidOperationException("An oil change already exists at this date and kilometre.");
+
+            server = server with { OilChanges = server.OilChanges.Where(previous => previous.Id != item.Id).Append(item).ToArray() };
+            ApplyPending();
+            return;
+        }
+
+        RequireOnline();
+        await api.SaveOilChangeAsync(item);
+        await ReloadAsync();
+    }
+
+    public async Task DeleteOilChangeAsync(OilChange item)
+    {
+        RequireAccount();
+        if (IsDemo)
+        {
+            server = server with { OilChanges = server.OilChanges.Where(previous => previous.Id != item.Id).ToArray() };
+            ApplyPending();
+            return;
+        }
+
+        RequireOnline();
+        await api.DeleteOilChangeAsync(item);
+        await ReloadAsync();
     }
 
     public async Task SaveEntryAsync(PendingEntry entry)

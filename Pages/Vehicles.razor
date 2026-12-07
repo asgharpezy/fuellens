@@ -52,6 +52,7 @@
             <h2>@vehicle.VehicleName</h2><p>@vehicle.Manufacturer @vehicle.Model · @vehicle.FuelType</p>
             @if (vehicle.RegistrationNumber is { } registration) { <span class="registration">@registration</span> }
             <div class="vehicle-actions">
+                <a class="button secondary" href="@($"oil-changes?vehicle={vehicle.Id}")"><Icon Name="oil" Size="17" /> Oil Changes</a>
                 @if (vehicle.IsActive)
                 {
                     <button class="button quiet" @onclick="() => Select(vehicle)" disabled="@(State.SelectedVehicle?.Id == vehicle.Id)">@(State.SelectedVehicle?.Id == vehicle.Id ? "Selected" : "Select")</button>

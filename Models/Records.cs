@@ -1,6 +1,9 @@
 namespace FuelLens.Models;
 
-public record Profile(Guid Id, string FullName, string Email, string? AvatarUrl);
+public record Profile(Guid Id, string FullName, string? Email, string? AvatarUrl)
+{
+    public string? Username { get; init; }
+}
 
 public record Vehicle
 {
@@ -52,6 +55,17 @@ public record FuelEntry
     public DateTimeOffset? UpdatedAt { get; init; }
 }
 
+public record OilChange
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid VehicleId { get; init; }
+    public DateOnly ChangedOn { get; init; }
+    public decimal OilChangeKm { get; init; }
+    public decimal? ObservedOdometerKm { get; init; }
+    public string? Notes { get; init; }
+    public DateTimeOffset? UpdatedAt { get; init; }
+}
+
 public record Preferences
 {
     public Guid? DefaultVehicleId { get; init; }
@@ -66,6 +80,7 @@ public record Preferences
 
 public record Snapshot(Vehicle[] Vehicles, OdometerLog[] OdometerLogs, FuelEntry[] FuelEntries, Preferences Settings)
 {
+    public OilChange[] OilChanges { get; init; } = [];
     public static Snapshot Empty => new([], [], [], new());
 }
 

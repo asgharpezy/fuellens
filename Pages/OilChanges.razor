@@ -1,0 +1,234 @@
+@page "/oil-changes"
+@implements IDisposable
+@inject AppState State
+<PageTitle>Oil Changes · FuelLens</PageTitle>
+
+<div class="page-head">
+    <div><a class="text-link back-link" href="vehicles">← Vehicles</a><h1>Oil Changes</h1>
+        <p>See when you changed the engine oil and at what kilometre.</p></div>
+</div>
+
+@if (State.Data.Vehicles.Length == 0)
+{
+    <section class="panel empty">
+        <span class="tile-icon"><Icon Name="oil" Size="26" /></span><h2>Add a vehicle first</h2>
+        <p>FuelLens keeps oil changes with each vehicle.</p>
+        <a class="button primary" href="vehicles?new=true">Add Vehicle</a>
+    </section>
+}
+else
+{
+    @if (!CanWrite)
+    {
+        <p class="inline-info">You can view saved oil changes offline. Reconnect to update them.</p>
+    }
+    <div class="entry-layout">
+        <section class="panel form-panel">
+            <div class="section-head"><div><h2>@(editing is null ? "Log an oil change" : "Edit oil change")</h2></div>
+                <span class="tile-icon"><Icon Name="oil" /></span></div>
+            <form @key="formId" @onsubmit="Save" @onsubmit:preventDefault>
+                <div class="form-grid">
+                    <label>Vehicle
+                        <select @bind="vehicleId" @bind:after="ChangeVehicle" disabled="@(editing is not null || busy)" required>
+                            @foreach (var vehicle in State.Data.Vehicles)
+                            {
+                                <option value="@vehicle.Id">@vehicle.VehicleName@(vehicle.IsActive ? "" : " · Archived")</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Oil change date <input type="date" @bind="changedOn" max="@Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" required /></label>
+                    <label>Oil change at (km) <input type="number" min="0" max="9999999999.99" step="0.01"
+                               inputmode="decimal" @bind="oilChangeKm" required />
+                        <small>Enter the kilometre when the engine oil was changed.</small>
+                    </label>
+                    <label>Observed odometer (km)
+                        <input type="number" min="0" max="9999999999.99" step="0.01"
+                               inputmode="decimal" @bind="observedKm" @bind:after="ResetConfirmation" />
+                        <small>Optional. Enter it manually or scan it from a photo.</small>
+                    </label>
+                    @if (detected)
+                    {
+                        <label class="check-label form-wide"><input type="checkbox" @bind="confirmed" required /> I checked the observed reading against the odometer photo.</label>
+                    }
+                    <div class="form-wide"><button type="button" class="button secondary" @onclick="UseObserved"
+                        disabled="@(busy || observedKm is null || detected && !confirmed)">Use observed reading for oil change</button></div>
+                    <label class="form-wide">Notes <small>Optional</small>
+                        <textarea @bind="notes" maxlength="1000" rows="2" placeholder="e.g. Replaced the oil filter"></textarea>
+                    </label>
+                </div>
+                <PhotoInput @ref="photoInput" Label="Speedometer photo" Recognize="true" Detected="ApplyDetected" Changed="PhotoChanged" />
+                @if (error is not null) { <p class="inline-error" role="alert">@error</p> }
+                <div class="form-actions">
+                    @if (editing is not null) { <button class="button secondary" type="button" @onclick="Reset" disabled="@busy">Cancel</button> }
+                    <button class="button primary" type="submit" disabled="@(busy || !CanWrite || photoInput?.IsBusy == true || !CanSaveVehicle)">
+                        <Icon Name="check" Size="18" /> @(busy ? "Saving…" : "Save oil change")
+                    </button>
+                </div>
+                @if (!CanSaveVehicle)
+                {
+                    <p class="small muted">Restore this vehicle or choose an active one to log a new oil change.</p>
+                }
+            </form>
+        </section>
+
+        <section class="panel form-panel oil-history">
+            <div class="section-head"><div><h2>Oil change history</h2><p>@SelectedVehicle?.VehicleName</p></div>
+                <span class="tile-icon"><Icon Name="history" Size="18" /></span></div>
+            @if (History.Length == 0)
+            {
+                <div class="empty"><span class="tile-icon"><Icon Name="oil" Size="24" /></span><h3>No oil changes recorded</h3></div>
+            }
+            @foreach (var item in History)
+            {
+                <article class="oil-record" @key="item.Id">
+                    <div><strong>@CalculationService.Number(item.OilChangeKm, "#,##0.##") km</strong>
+                        <p class="small muted">@item.ChangedOn.ToString("d MMM yyyy", CultureInfo.GetCultureInfo("en-IN"))</p>
+                        @if (item.ObservedOdometerKm is { } observed)
+                        {
+                            <p class="small muted">Observed odometer @CalculationService.Number(observed, "#,##0.##") km</p>
+                        }
+                        @if (!string.IsNullOrEmpty(item.Notes)) { <p>@item.Notes</p> }
+                    </div>
+                    <div class="oil-actions">
+                        <button type="button" class="icon-button" aria-label="Edit oil change" title="Edit oil change"
+                                disabled="@(busy || !CanWrite)" @onclick="() => Edit(item)"><Icon Name="edit" Size="17" /></button>
+                        <button type="button" class="icon-button" aria-label="Delete oil change" title="Delete oil change"
+                                disabled="@(busy || !CanWrite)" @onclick="() => deleting = item"><Icon Name="trash" Size="17" /></button>
+                    </div>
+                </article>
+            }
+        </section>
+    </div>
+}
+<Confirm Open="@(deleting is not null)" Busy="busy" Title="Delete this oil change?" Action="Delete oil change"
+         Accepted="Delete" Cancelled="() => deleting = null">
+    This removes the date and kilometre from this vehicle’s oil change history.
+</Confirm>
+
+@code {
+    [SupplyParameterFromQuery(Name = "vehicle")] public Guid? VehicleQuery { get; set; }
+
+    private Guid vehicleId;
+    private Guid? lastVehicleQuery;
+    private Guid formId = Guid.NewGuid();
+    private DateOnly changedOn;
+    private decimal? oilChangeKm, observedKm;
+    private string? notes, error;
+    private bool busy, detected, confirmed;
+    private OilChange? editing, deleting;
+    private PhotoInput? photoInput;
+    private DateOnly Today => CalculationService.Today(State.Data.Settings.Timezone);
+    private Vehicle? SelectedVehicle => State.Data.Vehicles.FirstOrDefault(item => item.Id == vehicleId);
+    private bool CanWrite => State.Online || State.IsDemo;
+    private bool CanSaveVehicle => SelectedVehicle is { IsActive: true } || editing is not null;
+    private OilChange[] History => State.Data.OilChanges.Where(item => item.VehicleId == vehicleId)
+        .OrderByDescending(item => item.ChangedOn).ThenByDescending(item => item.OilChangeKm).ToArray();
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnStateChanged;
+        SelectInitialVehicle();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (lastVehicleQuery != VehicleQuery)
+            SelectInitialVehicle();
+    }
+
+    private void SelectInitialVehicle()
+    {
+        lastVehicleQuery = VehicleQuery;
+        vehicleId = State.Data.Vehicles.FirstOrDefault(item => item.Id == VehicleQuery)?.Id
+            ?? State.SelectedVehicle?.Id ?? State.Data.Vehicles.FirstOrDefault()?.Id ?? Guid.Empty;
+        Reset();
+    }
+
+    private void ChangeVehicle() => Reset();
+    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
+    private void Reset() => Edit(null);
+
+    private void Edit(OilChange? item)
+    {
+        formId = item?.Id ?? Guid.NewGuid();
+        if (item is not null)
+            vehicleId = item.VehicleId;
+        editing = item;
+        changedOn = item?.ChangedOn ?? Today;
+        oilChangeKm = item?.OilChangeKm;
+        observedKm = item?.ObservedOdometerKm;
+        notes = item?.Notes;
+        error = null;
+        detected = confirmed = false;
+    }
+
+    private void ApplyDetected(OcrResult result)
+    {
+        observedKm = result.Value;
+        detected = result.Value is not null;
+        confirmed = false;
+    }
+
+    private void PhotoChanged()
+    {
+        if (detected)
+            observedKm = editing?.ObservedOdometerKm;
+        detected = confirmed = false;
+    }
+
+    private void ResetConfirmation() => confirmed = false;
+    private void UseObserved() => oilChangeKm = observedKm;
+
+    private async Task Save()
+    {
+        if (busy || !CanWrite || !CanSaveVehicle || photoInput?.IsBusy == true)
+            return;
+        if (changedOn > Today || !ValidKm(oilChangeKm) || observedKm is not null && !ValidKm(observedKm))
+        {
+            error = "Enter a valid service date and kilometre readings with up to two decimal places.";
+            return;
+        }
+        if (detected && !confirmed)
+        {
+            error = "Confirm the observed odometer reading before saving.";
+            return;
+        }
+
+        busy = true;
+        error = null;
+        try
+        {
+            await State.SaveOilChangeAsync(new()
+            {
+                Id = formId, VehicleId = vehicleId, ChangedOn = changedOn, OilChangeKm = oilChangeKm!.Value,
+                ObservedOdometerKm = observedKm, Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+                UpdatedAt = editing?.UpdatedAt
+            });
+            Reset();
+            State.Tell("Oil change saved.");
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task Delete()
+    {
+        if (deleting is null || busy || !CanWrite)
+            return;
+        busy = true;
+        try
+        {
+            var item = deleting;
+            await State.DeleteOilChangeAsync(item);
+            if (editing?.Id == item.Id)
+                Reset();
+            deleting = null;
+            State.Tell("Oil change deleted.");
+        }
+        catch (Exception ex) { State.Tell(ex.Message, true); }
+        finally { busy = false; }
+    }
+
+    private static bool ValidKm(decimal? value) => value is >= 0 and <= 9_999_999_999.99m && decimal.Round(value.Value, 2) == value.Value;
+    public void Dispose() => State.Changed -= OnStateChanged;
+}

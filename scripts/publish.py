@@ -72,7 +72,7 @@ try:
     site = output / "wwwroot"
     built_html = (site / "index.html").read_bytes()
     built_html = finish_csp(site, built_html)
-    for route in ("login", "dashboard", "history", "add-fuel", "odometer", "vehicles", "settings", "privacy", "terms", "install", "access-denied"):
+    for route in ("login", "register", "dashboard", "history", "oil-changes", "add-fuel", "odometer", "vehicles", "settings", "privacy", "terms", "install", "access-denied"):
         folder = site / route
         folder.mkdir(exist_ok=True)
         (folder / "index.html").write_bytes(built_html)

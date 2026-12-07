@@ -2,15 +2,14 @@
 
 The preview must use --demo with FUELLENS_SUPABASE_URL=https://mock.supabase.co
 and FUELLENS_SUPABASE_PUBLISHABLE_KEY=sb_publishable_browser_test.
-The simulated service never contacts Google or a Supabase project.
+The simulated service never contacts a live Supabase project.
 """
 import argparse
 import base64
-import hashlib
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -107,6 +106,19 @@ def demo_layout(browser, device, name, ocr=False):
         page.get_by_role("button", name="Save entry").click()
         expect(page.get_by_role("heading", name="History")).to_be_visible(timeout=30_000)
         expect(page.get_by_text("50,348.00 km", exact=True)).to_be_visible()
+        page.get_by_role("link", name="Dashboard", exact=True).click()
+        page.get_by_role("link", name="Oil Changes", exact=True).click()
+        expect(page.get_by_role("heading", name="Oil Changes", exact=True)).to_be_visible()
+        page.get_by_label("Upload speedometer photo").set_input_files(digital_photo(page, "50348", False, False))
+        page.get_by_role("button", name="Read odometer").click()
+        expect(page.get_by_label("Observed odometer (km)")).to_have_value("50348", timeout=70_000)
+        expect(page.get_by_label("Oil change at (km)")).to_have_value("")
+        page.get_by_label("Oil change at (km)").fill("50000")
+        page.get_by_text("I checked the observed reading").click()
+        page.get_by_role("button", name="Save oil change").click()
+        expect(page.get_by_text("50,000 km", exact=True)).to_be_visible()
+        expect(page.get_by_text("Observed odometer 50,348 km", exact=True)).to_be_visible()
+        assert_no_overflow(page)
     assert not warnings, warnings
     context.close()
 
@@ -114,8 +126,10 @@ def demo_layout(browser, device, name, ocr=False):
 def mocked_account(browser, approved):
     context = browser.new_context()
     page = context.new_page()
-    seen = {"code": None, "saved": {}, "refresh": 0}
-    profile = {"id": owner, "full_name": "Test Driver", "email": "example@gmail.com", "avatar_url": None}
+    seen = {"registered": False, "saved": {}, "service": {}, "refresh": 0}
+    profile = {"id": owner, "full_name": "driver_one", "username": "driver_one"}
+    credentials = {"email": "driver_one@users.fuellens.invalid", "password": "a-long-example-password"}
+    session = {"user": {"id": owner}, "access_token": "test-access", "refresh_token": "test-refresh", "expires_in": 3600}
     current_vehicle = {"id": vehicle, "vehicle_name": "Test car", "vehicle_type": "Car", "manufacturer": "Honda",
                        "model": "City", "fuel_type": "Petrol", "initial_odometer": 1000, "is_active": True, "is_default": True}
 
@@ -127,31 +141,41 @@ def mocked_account(browser, approved):
             route.fulfill(status=204, headers=headers)
             return
         status = 200
-        if path.path.endswith("/authorize"):
-            query = parse_qs(path.query)
-            assert query["provider"] == ["google"]
-            assert query["code_challenge_method"] == ["s256"]
-            seen["code"] = query["code_challenge"][0]
-            route.fulfill(status=302, headers={**headers, "location": query["redirect_to"][0] + "?code=browser-test"})
-            return
-        if path.path.endswith("/token"):
+        if path.path.endswith("/signup"):
+            assert route.request.post_data_json == credentials
+            seen["registered"] = True
+            value = session
+        elif path.path.endswith("/token"):
             info = route.request.post_data_json
-            if path.query.endswith("pkce"):
-                assert info["auth_code"] == "browser-test"
-                check = base64.urlsafe_b64encode(hashlib.sha256(info["code_verifier"].encode()).digest()).decode().rstrip("=")
-                assert check == seen["code"]
+            if path.query.endswith("password"):
+                assert info["email"] == credentials["email"]
+                if info["password"] == credentials["password"]:
+                    value = session
+                else:
+                    status, value = 400, {"error_code": "invalid_credentials"}
             else:
                 assert info["refresh_token"] == "test-refresh"
                 seen["refresh"] += 1
-            value = {"user": {"id": owner}, "access_token": "test-access", "refresh_token": "test-refresh", "expires_in": 3600}
+                value = session
         elif path.path.endswith("/access_profile"):
             value = profile if approved else None
         elif path.path.endswith("/read_snapshot"):
             value = {"vehicles": [current_vehicle], "settings": {"default_vehicle_id": vehicle},
-                     "odometer_logs": [item["p_log"] for item in seen["saved"].values()], "fuel_entries": []}
+                     "odometer_logs": [item["p_log"] for item in seen["saved"].values()], "fuel_entries": [],
+                     "oil_changes": list(seen["service"].values())}
         elif path.path.endswith("/save_entry"):
             payload = route.request.post_data_json
             seen["saved"][payload["p_operation"]] = payload
+            value = None
+        elif path.path.endswith("/save_oil_change"):
+            item = route.request.post_data_json["p_oil_change"]
+            assert item["vehicle_id"] == vehicle
+            item["updated_at"] = "2026-12-08T00:00:00Z"
+            seen["service"][item["id"]] = item
+            value = None
+        elif path.path.endswith("/delete_oil_change"):
+            payload = route.request.post_data_json
+            del seen["service"][payload["p_id"]]
             value = None
         elif path.path.endswith("/logout"):
             value = None
@@ -161,14 +185,23 @@ def mocked_account(browser, approved):
 
     context.route("https://mock.supabase.co/**", supabase)
     page.goto(args.url)
-    page.get_by_role("button", name="Continue with Google").click(timeout=30_000)
     if not approved:
-        expect(page.get_by_role("heading", name="Access limited")).to_be_visible(timeout=30_000)
-        assert "access-denied" in page.url
+        page.get_by_role("link", name="New to FuelLens? Create an account").click(timeout=30_000)
+        page.get_by_label("Username", exact=True).fill("Driver_One")
+        page.get_by_label("Password", exact=True).fill(credentials["password"])
+        page.get_by_role("button", name="Create account", exact=True).click()
+        expect(page.get_by_role("heading", name="Account approval required")).to_be_visible(timeout=30_000)
+        assert "access-denied" in page.url and seen["registered"]
         context.close()
         return
 
-    expect(page.get_by_role("heading", name="Hello, Test")).to_be_visible(timeout=30_000)
+    page.get_by_label("Username", exact=True).fill("Driver_One", timeout=30_000)
+    page.get_by_label("Password", exact=True).fill("wrong-password")
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    expect(page.get_by_text("Check your username and password and try again.")).to_be_visible()
+    page.get_by_label("Password", exact=True).fill(credentials["password"])
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    expect(page.get_by_role("heading", name="Hello, driver_one")).to_be_visible(timeout=30_000)
     install_ready(page)
     expect(page.get_by_text("Test car", exact=True).last).to_be_visible()
     page.get_by_role("link", name="Log Odometer", exact=True).click()
@@ -191,6 +224,22 @@ def mocked_account(browser, approved):
     expect(page.get_by_text("1,060.00 km", exact=True)).to_be_visible()
     assert len(seen["saved"]) == 1
     assert seen["refresh"] >= 1
+    page.get_by_role("link", name="Dashboard", exact=True).click()
+    page.get_by_role("link", name="Oil Changes", exact=True).click()
+    page.get_by_label("Oil change at (km)").fill("1040")
+    page.get_by_label("Observed odometer (km)").fill("1060")
+    page.get_by_role("button", name="Save oil change").click()
+    expect(page.get_by_text("1,040 km", exact=True)).to_be_visible()
+    page.reload()
+    expect(page.get_by_text("Observed odometer 1,060 km", exact=True)).to_be_visible(timeout=30_000)
+    page.get_by_role("button", name="Edit oil change").click()
+    page.get_by_label("Oil change at (km)").fill("1045")
+    page.get_by_role("button", name="Save oil change").click()
+    expect(page.get_by_text("1,045 km", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Delete oil change").click()
+    page.get_by_role("dialog").get_by_role("button", name="Delete oil change").click()
+    expect(page.get_by_role("heading", name="No oil changes recorded")).to_be_visible()
+    assert not seen["service"]
     page.get_by_role("link", name="Settings", exact=True).click()
     page.get_by_role("button", name="Sign out", exact=True).click()
     page.get_by_role("dialog").get_by_role("button", name="Sign out", exact=True).click()
@@ -208,4 +257,4 @@ with sync_playwright() as playwright:
     mocked_account(browser, approved=False)
     mocked_account(browser, approved=True)
     browser.close()
-print("Passed desktop, Android- and iPhone-sized Chromium, local OCR, PKCE simulation, access denial, offline reload, and synchronization.")
+print("Passed desktop, Android- and iPhone-sized Chromium, local OCR, username registration and sign-in, approval, oil changes, offline reload, and synchronization.")

@@ -42,6 +42,13 @@ public static class DemoData
             }
             date = date.AddMonths(1);
         }
-        return new([car, bike], logs.ToArray(), fuel.ToArray(), new() { DefaultVehicleId = car.Id });
+        return new([car, bike], logs.ToArray(), fuel.ToArray(), new() { DefaultVehicleId = car.Id })
+        {
+            OilChanges =
+            [
+                new() { VehicleId = car.Id, ChangedOn = today.AddDays(-24), OilChangeKm = 48_240,
+                    ObservedOdometerKm = 48_240, Notes = "Engine oil and filter replaced." }
+            ]
+        };
     }
 }

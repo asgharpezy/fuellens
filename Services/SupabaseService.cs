@@ -25,6 +25,9 @@ public sealed class SupabaseService(HttpClient http, AuthService auth)
     public Task SaveVehicleAsync(Vehicle vehicle) => Rpc<object>("save_vehicle", new { p_vehicle = vehicle });
     public Task SaveSettingsAsync(Preferences settings) => Rpc<object>("save_settings", new { p_settings = settings });
 
+    public Task SaveOilChangeAsync(OilChange item) => Rpc<object>("save_oil_change", new { p_oil_change = item });
+    public Task DeleteOilChangeAsync(OilChange item) => Rpc<object>("delete_oil_change", new { p_id = item.Id, p_version = item.UpdatedAt });
+
     private async Task<T?> Rpc<T>(string name, object? body = null)
     {
         using var response = await SendAsync(HttpMethod.Post, "/rest/v1/rpc/" + name, () => JsonContent.Create(body ?? new { }, options: Json));

@@ -11,9 +11,9 @@
     @switch (Route)
     {
         case "privacy":
-            <p>FuelLens stores the name, email address and profile image URL from your Google account, along with your vehicles, entries and preferences. Google handles authentication. Supabase stores the account and tracking data.</p>
+            <p>FuelLens stores your username, vehicles, fuel and odometer entries, oil changes and preferences. Supabase handles passwords and stores account and tracking data.</p>
             <p>Odometer images are processed on your device. If you enable photo storage and save a photo, FuelLens uploads a compressed copy to private storage. A signed preview link expires after two minutes. Revoking photo storage affects future entries.</p>
-            <p>FuelLens keeps a copy of tracking data and unsynced entries in this browser for offline access. Signing out clears those copies. Contact the person who approved your Gmail account to request removal of your account and stored data.</p>
+            <p>FuelLens keeps a copy of tracking data and unsynced entries in this browser for offline access. Signing out clears those copies. Contact your FuelLens administrator for account recovery or removal of stored data.</p>
             break;
         case "terms":
             <p>FuelLens is a private fuel and odometer tracker for approved accounts. Confirm each scanned reading and review entries before relying on a report. Estimated consumption and cost depend on the readings, mileage and fuel prices you supply.</p>
@@ -22,11 +22,11 @@
         case "install":
             <h2>Android</h2><p>Open FuelLens in Chrome. In the browser menu, select <strong>Install app</strong> or <strong>Add to Home screen</strong>. Open FuelLens from its new icon.</p>
             <h2>iPhone</h2><p>Open FuelLens in Safari. Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. Keep <strong>Open as Web App</strong> enabled if shown and tap <strong>Add</strong>.</p>
-            <p>Sign in from the installed app. If Google returns to your browser, finish signing in there or start a fresh sign-in from the FuelLens icon.</p>
+            <p>Open the installed app and sign in with your FuelLens username and password.</p>
             <p class="muted">Open FuelLens online before first use so it can save the app for offline access.</p>
             break;
         default:
-            <p>This Google account has not been approved for FuelLens. Contact your FuelLens administrator or sign in with a different approved Gmail account.</p>
+            <p>Your FuelLens account needs approval. Ask your administrator to approve your username, then sign in again.</p>
             <button class="button primary" @onclick="SignOut">Back to sign in <Icon Name="arrow" Size="16" /></button>
             break;
     }
@@ -37,7 +37,7 @@
 </section>
 @code {
     private string Route => Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].TrimEnd('/');
-    private string Title => Route switch { "privacy" => "Privacy policy", "terms" => "Terms and conditions", "install" => "Install FuelLens", _ => "Access limited" };
+    private string Title => Route switch { "privacy" => "Privacy policy", "terms" => "Terms and conditions", "install" => "Install FuelLens", _ => "Account approval required" };
     private async Task SignOut()
     {
         await State.LogoutAsync();

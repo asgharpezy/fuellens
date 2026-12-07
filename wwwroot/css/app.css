@@ -281,3 +281,12 @@ textarea { resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.login-form { display: grid; gap: 5px; margin-top: 17px; }
+.login-form label:not(:first-child) { margin-top: 5px; }
+.login-form .button { margin-top: 7px; }
+.login-switch { display: inline-block; margin-top: 12px; font-size: .86rem; }
+.quick-grid .wide-action { grid-column: 1 / -1; }
+.oil-record { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.oil-record:last-child { border-bottom: 0; padding-bottom: 0; }
+.oil-record > div > p:not(.small) { font-size: .87rem; margin-top: 4px; }
+.oil-actions { display: flex; gap: 5px; align-items: flex-start; }

@@ -1,6 +1,5 @@
 (() => {
     const accountKey = 'fuellens.session';
-    const verifierKey = 'fuellens.pkce';
     let listener;
     let registration;
     let database;
@@ -27,6 +26,7 @@
             const data = await response.json().catch(() => ({}));
             const error = new Error(data.msg || data.message || data.error_description || 'Sign-in could not be completed.');
             error.status = response.status;
+            error.code = data.error_code ?? data.code;
             throw error;
         }
         return response.status === 204 ? null : response.json();
@@ -39,10 +39,6 @@
             expires: Date.now() + (data.expires_in ?? 3600) * 1000 };
         writeSession(updated);
         return updated;
-    }
-
-    function encodeBase64Url(bytes) {
-        return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
     }
 
     function openDb() {
@@ -139,32 +135,32 @@
             return sessionStorage.getItem('fuellens.demo') === '1';
         },
         auth: {
-            async init(url, key) {
+            init(url, key) {
                 endpoint = url;
                 publishableKey = key;
-                const current = new URL(location.href);
-                const code = current.searchParams.get('code');
-                const error = current.searchParams.get('error_description') ?? current.searchParams.get('error');
-                if (code || error) {
-                    history.replaceState(null, '', new URL('login/', document.baseURI));
-                    const saved = JSON.parse(localStorage.getItem(verifierKey) || 'null');
-                    localStorage.removeItem(verifierKey);
-                    if (error) throw new Error(error);
-                    if (!saved || Date.now() > saved.expires)
-                        throw new Error('Please start Google sign-in again in this browser or installed app.');
-                    storeToken(await authRequest('token?grant_type=pkce', { auth_code: code, code_verifier: saved.verifier }));
-                }
                 return readSession()?.userId ?? null;
             },
-            async signIn() {
-                if (!endpoint) throw new Error('Supabase is not configured.');
-                const verifier = encodeBase64Url(crypto.getRandomValues(new Uint8Array(64)));
-                const challenge = encodeBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-                localStorage.setItem(verifierKey, JSON.stringify({ verifier, expires: Date.now() + 15 * 60 * 1000 }));
-                const url = new URL(endpoint + '/auth/v1/authorize');
-                url.search = new URLSearchParams({ provider: 'google', redirect_to: new URL('login/', document.baseURI).href,
-                    code_challenge: challenge, code_challenge_method: 's256', prompt: 'select_account' });
-                location.assign(url.href);
+            async authenticate(email, password, register) {
+                const path = register ? 'signup' : 'token?grant_type=password';
+                let result;
+                try {
+                    result = await authRequest(path, { email, password });
+                } catch (error) {
+                    if (error.status === 429)
+                        throw new Error('Too many attempts. Wait a moment and try again.');
+                    if (error.code === 'weak_password')
+                        throw new Error('Choose a stronger password.');
+                    if (register && (error.code === 'user_already_exists' || error.code === 'email_exists'))
+                        throw new Error('This username is already in use. Sign in or choose another username.');
+                    if (register && (error.code === 'signup_disabled' || error.code === 'email_provider_disabled'))
+                        throw new Error('Account registration is unavailable. Contact your FuelLens administrator.');
+                    if (!register && (error.code === 'invalid_credentials' || error.code === 'invalid_grant'))
+                        throw new Error('Check your username and password and try again.');
+                    throw new Error('FuelLens could not connect to sign you in. Try again or contact your administrator.');
+                }
+                if (register && !result?.access_token)
+                    throw new Error('The account service needs to be configured for username registration. Contact your FuelLens administrator.');
+                return storeToken(result).userId;
             },
             async token(force) {
                 const initial = readSession();
@@ -193,7 +189,6 @@
             async signOut() {
                 const session = readSession();
                 writeSession(null);
-                localStorage.removeItem(verifierKey);
                 fuel.reminder.configure(false);
                 if (session && endpoint && navigator.onLine)
                     await Promise.race([authRequest('logout?scope=local', {}, session.access).catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);

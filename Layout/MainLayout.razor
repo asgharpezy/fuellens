@@ -60,7 +60,7 @@ else if (State.Profile is not null)
 
 @code {
     private string Route => Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].TrimEnd('/');
-    private bool PublicRoute => Route is "login" or "access-denied" or "privacy" or "terms" or "install";
+    private bool PublicRoute => Route is "login" or "register" or "access-denied" or "privacy" or "terms" or "install";
 
     protected override void OnInitialized()
     {
@@ -81,9 +81,9 @@ else if (State.Profile is not null)
             return;
         if (!PublicRoute && State.Profile is null)
             Nav.NavigateTo(State.Denied ? "access-denied" : "login", replace: true);
-        else if (Route == "login" && State.Denied)
+        else if ((Route is "login" or "register") && State.Denied)
             Nav.NavigateTo("access-denied", replace: true);
-        else if (Route == "login" && State.Profile is not null)
+        else if ((Route is "login" or "register" or "access-denied") && State.Profile is not null)
             Nav.NavigateTo("./", replace: true);
     }
 

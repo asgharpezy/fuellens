@@ -1,6 +1,15 @@
--- Replace this example before running in FuelLens-DEV or FuelLens-PROD.
--- INSERT INTO public.approved_users (email) VALUES ('replace-me@gmail.com')
--- ON CONFLICT (email) DO UPDATE SET is_active = true;
+-- Run in the Supabase SQL Editor after the person registers and you verify the
+-- username belongs to them. Replace both placeholders with the Auth Users ID
+-- and exact username. The WHERE clause verifies that they refer to one account.
 --
--- Revoke access at any time by setting is_active to false for the address.
+-- INSERT INTO public.approved_accounts (user_id, username)
+-- SELECT id, 'driver_name' FROM auth.users
+-- WHERE id = '00000000-0000-0000-0000-000000000000'::uuid
+--   AND email = 'driver_name@users.fuellens.invalid'
+--   AND raw_app_meta_data->>'provider' = 'email'
+--   AND email_confirmed_at IS NOT NULL
+-- ON CONFLICT (user_id) DO UPDATE SET is_active = true
+-- WHERE approved_accounts.username = excluded.username;
+--
+-- Revoke access by setting is_active to false for the account ID.
 -- Previously issued photo URLs expire after two minutes.

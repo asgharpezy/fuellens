@@ -1,7 +1,23 @@
 INSERT INTO auth.users (id,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data) VALUES
-('00000000-0000-0000-0000-000000000001','first@gmail.com',now(),'{"provider":"google"}','{"full_name":"First Driver"}'),
-('00000000-0000-0000-0000-000000000002','second@gmail.com',now(),'{"provider":"google"}','{}');
-INSERT INTO public.approved_users (email) VALUES ('first@gmail.com'), ('second@gmail.com');
+('00000000-0000-0000-0000-000000000001','first@users.fuellens.invalid',now(),'{"provider":"email"}','{"full_name":"Untrusted metadata"}'),
+('00000000-0000-0000-0000-000000000002','second@users.fuellens.invalid',now(),'{"provider":"email"}','{}');
+INSERT INTO public.approved_accounts (user_id, username) VALUES ('00000000-0000-0000-0000-000000000001', 'first');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002', true);
+DO $$
+BEGIN
+    IF public.fuellens_approved() OR public.access_profile() IS NOT NULL THEN
+        RAISE EXCEPTION 'Registration granted access before approval';
+    END IF;
+    BEGIN
+        INSERT INTO public.approved_accounts (user_id, username) VALUES (auth.uid(), 'second');
+        RAISE EXCEPTION 'Self-approval succeeded';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END;
+$$;
+RESET ROLE;
+INSERT INTO public.approved_accounts (user_id, username) VALUES ('00000000-0000-0000-0000-000000000002', 'second');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001', true);
@@ -18,8 +34,11 @@ DECLARE
     refill jsonb;
     version timestamptz;
     report jsonb;
+    service_id uuid := '00000000-0000-0000-0000-000000000401';
+    service_payload jsonb;
+    service_version timestamptz;
 BEGIN
-    IF public.access_profile()->>'full_name' IS DISTINCT FROM 'First Driver' THEN RAISE EXCEPTION 'Profile trigger failed'; END IF;
+    IF public.access_profile()->>'username' IS DISTINCT FROM 'first' THEN RAISE EXCEPTION 'Profile trigger failed'; END IF;
     PERFORM public.save_vehicle(jsonb_build_object('id',car,'vehicle_name','Car','vehicle_type','Car',
         'manufacturer','Honda','model','City','fuel_type','Petrol','initial_odometer',900,'is_active',true,'is_default',true,'expected_mileage',16));
     payload := jsonb_build_object('id',log1,'vehicle_id',car,'reading_date','2026-12-01T02:00:00Z','odometer_reading',1000,
@@ -65,6 +84,28 @@ BEGIN
     END;
     PERFORM public.delete_entry(log2,(SELECT updated_at FROM public.odometer_logs WHERE id = log2));
     IF (SELECT km_per_litre FROM public.full_tank_mileage(car)) IS DISTINCT FROM 18.75::numeric THEN RAISE EXCEPTION 'Mileage failed to update after deletion'; END IF;
+    service_payload := jsonb_build_object('id',service_id,'vehicle_id',car,'changed_on','2026-12-01',
+        'oil_change_km',986.5,'observed_odometer_km',1081,'notes','Oil and filter');
+    PERFORM public.save_oil_change(service_payload);
+    PERFORM public.save_oil_change(service_payload);
+    SELECT updated_at INTO service_version FROM public.oil_changes WHERE id = service_id;
+    IF (SELECT count(*) FROM public.oil_changes) <> 1 OR NOT EXISTS (
+        SELECT 1 FROM public.oil_changes WHERE id = service_id AND oil_change_km = 986.5 AND observed_odometer_km = 1081
+    ) THEN RAISE EXCEPTION 'Oil change must store distinct readings and be safe to retry'; END IF;
+    PERFORM public.save_oil_change(service_payload || jsonb_build_object('updated_at',service_version,'oil_change_km',988.25));
+    IF (public.read_snapshot()->'oil_changes'->0->>'oil_change_km')::numeric IS DISTINCT FROM 988.25 THEN
+        RAISE EXCEPTION 'Edited service did not reach the account snapshot';
+    END IF;
+    BEGIN
+        PERFORM public.delete_oil_change(service_id,service_version);
+        RAISE EXCEPTION 'A stale oil change edit was deleted';
+    EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM <> 'This oil change changed or was removed. Reload before retrying.' THEN RAISE; END IF;
+    END;
+    PERFORM public.save_oil_change(service_payload || jsonb_build_object('id',gen_random_uuid(),'oil_change_km',988.5));
+    PERFORM public.delete_oil_change((SELECT id FROM public.oil_changes WHERE oil_change_km = 988.5),
+        (SELECT updated_at FROM public.oil_changes WHERE oil_change_km = 988.5));
+    IF (SELECT count(*) FROM public.oil_changes) <> 1 THEN RAISE EXCEPTION 'Oil change deletion failed'; END IF;
     INSERT INTO storage.objects(bucket_id,name) VALUES ('fuellens-photos', '00000000-0000-0000-0000-000000000001/' || log1 || '-odometer.jpg');
 END;
 $$;
@@ -72,9 +113,9 @@ $$;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002', true);
 DO $$
 BEGIN
-    IF NOT public.fuellens_approved() OR public.access_profile()->>'email' IS DISTINCT FROM 'second@gmail.com' THEN RAISE EXCEPTION 'Second approved user missing'; END IF;
+    IF NOT public.fuellens_approved() OR public.access_profile()->>'username' IS DISTINCT FROM 'second' THEN RAISE EXCEPTION 'Second approved user missing'; END IF;
     IF EXISTS(SELECT 1 FROM public.vehicles) OR EXISTS(SELECT 1 FROM public.odometer_logs) OR
-        EXISTS(SELECT 1 FROM public.fuel_entries) OR EXISTS(SELECT 1 FROM storage.objects) THEN
+        EXISTS(SELECT 1 FROM public.fuel_entries) OR EXISTS(SELECT 1 FROM public.oil_changes) OR EXISTS(SELECT 1 FROM storage.objects) THEN
         RAISE EXCEPTION 'Second user can read the first user’s records';
     END IF;
     IF public.dashboard_summary('00000000-0000-0000-0000-000000000101','2026-12-01','2026-12-31') IS NOT NULL THEN
@@ -88,11 +129,19 @@ BEGIN
         IF SQLERRM <> 'Choose a vehicle you own.' THEN RAISE; END IF;
     END;
     BEGIN
+        PERFORM public.save_oil_change(
+            '{"id":"00000000-0000-0000-0000-000000000401","vehicle_id":"00000000-0000-0000-0000-000000000101",
+              "changed_on":"2026-12-01","oil_change_km":900,"observed_odometer_km":920}');
+        RAISE EXCEPTION 'Cross-user oil change write succeeded';
+    EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM <> 'Choose a vehicle you own.' THEN RAISE; END IF;
+    END;
+    BEGIN
         INSERT INTO storage.objects(bucket_id,name) VALUES ('fuellens-photos','00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000210-odometer.jpg');
         RAISE EXCEPTION 'Cross-user photo upload succeeded';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
     BEGIN
-        UPDATE public.approved_users SET is_active = true;
+        UPDATE public.approved_accounts SET is_active = true;
         RAISE EXCEPTION 'An application user changed approvals';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
     BEGIN
@@ -103,7 +152,7 @@ END;
 $$;
 
 RESET ROLE;
-UPDATE public.approved_users SET is_active = false WHERE email = 'first@gmail.com';
+UPDATE public.approved_accounts SET is_active = false WHERE username = 'first';
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001', true);
 DO $$

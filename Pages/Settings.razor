@@ -9,8 +9,9 @@
     {
         <section class="panel settings-panel">
             <div class="section-head"><h2>Your profile</h2><Avatar Person="user" /></div>
-            <strong>@user.FullName</strong><p class="muted">@user.Email</p>
-            <span class="pill neutral">@(State.IsDemo ? "Demo account" : "Google account")</span>
+            <strong>@user.FullName</strong>
+            @if (user.Username is { } accountName) { <p class="muted">@($"@{accountName}")</p> }
+            <span class="pill neutral">@(State.IsDemo ? "Demo account" : "FuelLens account")</span>
             <hr />
             <div class="settings-links">
                 <button class="button secondary" @onclick="Export"><Icon Name="download" Size="18" /> Export all data</button>
