@@ -128,7 +128,7 @@ def mocked_account(browser, approved):
     page = context.new_page()
     seen = {"registered": False, "saved": {}, "service": {}, "refresh": 0}
     profile = {"id": owner, "full_name": "driver_one", "username": "driver_one"}
-    credentials = {"email": "driver_one@users.fuellens.invalid", "password": "a-long-example-password"}
+    credentials = {"email": "driver_one@users.fuellens.invalid", "password": "abc123"}
     session = {"user": {"id": owner}, "access_token": "test-access", "refresh_token": "test-refresh", "expires_in": 3600}
     current_vehicle = {"id": vehicle, "vehicle_name": "Test car", "vehicle_type": "Car", "manufacturer": "Honda",
                        "model": "City", "fuel_type": "Petrol", "initial_odometer": 1000, "is_active": True, "is_default": True}
@@ -142,9 +142,14 @@ def mocked_account(browser, approved):
             return
         status = 200
         if path.path.endswith("/signup"):
-            assert route.request.post_data_json == credentials
-            seen["registered"] = True
-            value = session
+            info = route.request.post_data_json
+            assert info["email"] == credentials["email"]
+            if info["password"] == "abc":
+                status, value = 422, {"error_code": "weak_password", "msg": "Password should be at least 6 characters."}
+            else:
+                assert info == credentials
+                seen["registered"] = True
+                value = session
         elif path.path.endswith("/token"):
             info = route.request.post_data_json
             if path.query.endswith("password"):
@@ -194,6 +199,9 @@ def mocked_account(browser, approved):
         page.get_by_role("link", name="New to FuelLens? Create an account").click()
         expect(page.get_by_role("heading", name="Create your account")).to_be_visible()
         page.get_by_label("Username", exact=True).fill("Driver_One")
+        page.get_by_label("Password", exact=True).fill("abc")
+        page.get_by_role("button", name="Create account", exact=True).click()
+        expect(page.get_by_role("alert")).to_have_text("Password should be at least 6 characters.")
         page.get_by_label("Password", exact=True).fill(credentials["password"])
         page.get_by_role("button", name="Create account", exact=True).click()
         expect(page.get_by_role("heading", name="Account approval required")).to_be_visible(timeout=30_000)

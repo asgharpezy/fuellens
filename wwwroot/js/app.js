@@ -148,8 +148,8 @@
                 } catch (error) {
                     if (error.status === 429)
                         throw new Error('Too many attempts. Wait a moment and try again.');
-                    if (error.code === 'weak_password')
-                        throw new Error('Choose a stronger password.');
+                    if (error.code === 'weak_password' || (register && error.code === 'validation_failed'))
+                        throw new Error(error.message);
                     if (register && (error.code === 'user_already_exists' || error.code === 'email_exists'))
                         throw new Error('This username is already in use. Sign in or choose another username.');
                     if (register && (error.code === 'signup_disabled' || error.code === 'email_provider_disabled'))

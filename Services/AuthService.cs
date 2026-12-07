@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.JSInterop;
@@ -30,8 +29,6 @@ public sealed class AuthService(IConfiguration configuration, IJSRuntime js)
 
         if (password.Length == 0)
             throw new InvalidOperationException("Enter your password.");
-        if ((register && password.Length < 12) || Encoding.UTF8.GetByteCount(password) > 72)
-            throw new InvalidOperationException("Use at least 12 characters and no more than 72 bytes for your password.");
 
         return js.InvokeAsync<string>("fuel.auth.authenticate", normalized + AccountDomain, password, register);
     }

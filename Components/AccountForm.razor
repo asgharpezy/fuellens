@@ -29,12 +29,12 @@
                 <input id="account-username" name="username" @bind="username" @bind:event="oninput" required maxlength="24"
                        autocomplete="username" autocapitalize="none" spellcheck="false" />
                 <label for="account-password">Password</label>
-                <input id="account-password" name="password" type="password" @bind="password" @bind:event="oninput" required maxlength="72"
-                       minlength="@(Register ? "12" : null)" autocomplete="@(Register ? "new-password" : "current-password")"
+                <input id="account-password" name="password" type="password" @bind="password" @bind:event="oninput" required
+                       autocomplete="@(Register ? "new-password" : "current-password")"
                        aria-describedby="@(Register ? "register-note" : null)" />
                 @if (Register)
                 {
-                    <p id="register-note" class="small muted">Use at least 12 characters. New accounts need approval from your FuelLens administrator.</p>
+                    <p id="register-note" class="small muted">New accounts need approval from your FuelLens administrator.</p>
                 }
                 <button class="button primary" type="submit" disabled="@(working || !State.Online)">
                     @(working ? "Please wait…" : Register ? "Create account" : "Sign in")
